@@ -1145,6 +1145,141 @@ def pieces(r):
     r.ok('it gives up after three tries each, and says why', x['state'] == 'stuck' and x['why'] == 'None of the frames could be rendered. Frame 2 failed on fast: Error: Out of memory (the command stopped with code 9)' and sent == ['movie, b needs a look'], (x['state'], x['why'], sent))
 
 
+def resting(r):
+    """Leaving a computer alone while somebody uses it. This reporter reads how long nobody touched it from a file."""
+    mine, away, code = r.dir / 'reporter.py', r.dir / 'away', (HERE / 'agent.py').read_text()
+    mine.write_text(code.replace('def away_time():', f"def away_time():\n    return float(open({str(away)!r}).read())\n\n\ndef real_away_time():"))
+    away.write_text('1000')
+    start = lambda: r.spawn('desk', mine, '--server', r.url, '--name', 'desk', '--home', r.dir / 'desk', '--takes', 'cpu')
+    p = start()
+    r.ready('desk')
+    r.ok('a computer nobody uses takes work', r.do('care', 'desk') == 200 and r.machines()['desk']['care'] and not r.machines()['desk']['use'])
+    count = r.dir / 'count'
+    size = lambda: count.stat().st_size if count.exists() else 0
+    loop = lambda n: f'{sys.executable} -c "import time\nfor i in range({n}): open({str(count)!r}, chr(97)).write(chr(120)); time.sleep(.1)"'
+    i = r.add(loop(70))
+    r.until(lambda: size() > 5)
+    away.write_text('0')
+    r.ok('its job pauses when somebody comes back', r.until(lambda: any(j['held'] for j in r.req('GET', '/api/state')[1]['jobs']), 10))
+    a = size()
+    time.sleep(1.2)
+    r.ok('a paused job stands still', size() == a and r.job(i)['state'] == 'run', (a, size()))
+    k = r.add('echo hi')
+    r.ok('and nothing new starts', r.until(lambda: 'desk is being used' in r.job(k)['why'], 8) and r.job(k)['state'] == 'wait', r.job(k)['why'])
+    r.ok('the frozen program is written down', len(json.loads((r.dir / 'desk/paused.json').read_text())) >= 1)
+    away.write_text('1000')
+    r.ok('it goes on when they leave, and finishes', r.is_(i, 'done', 20) and size() == 70, size())
+    r.ok('then the waiting one runs', r.is_(k, 'done', 15) and not (r.dir / 'desk/paused.json').exists())
+    r.ok('a paused job teaches nothing about speed', not [s for s in r.req('GET', '/api/state')[1]['speeds'] if 'time.sleep' in s['kind']])
+
+    i = r.add(loop(600))
+    r.is_(i, 'run')
+    r.until(lambda: size() > 75)
+    away.write_text('0')
+    r.until(lambda: (r.dir / 'desk/paused.json').exists(), 10)
+    pids = json.loads((r.dir / 'desk/paused.json').read_text())
+    state = lambda: [subprocess.run(['ps', '-o', 'stat=', '-p', str(x)], capture_output=True, text=True).stdout.strip()[:1] for x in pids]
+    p.kill()   # cut off while its job is frozen
+    p.wait()
+    time.sleep(.5)
+    was = state()
+    away.write_text('1000')
+    p = start()
+    r.ok('a program left frozen by a crash is woken', 'T' in was and r.until(lambda: 'T' not in state(), 10), (was, state()))
+    for x in pids:   # it belongs to nobody now
+        try:
+            os.kill(x, 9)
+        except ProcessLookupError:
+            pass
+    r.do('cancel', i)
+    i = r.add(loop(600))
+    r.is_(i, 'run')
+    n = size()
+    r.until(lambda: size() > n + 3)
+    away.write_text('0')
+    r.until(lambda: any(j['held'] for j in r.req('GET', '/api/state')[1]['jobs']), 10)
+    pids = json.loads((r.dir / 'desk/paused.json').read_text())
+    r.do('cancel', i)
+    r.ok('a paused job can be cancelled', r.until(lambda: not ''.join(state()).strip('Z'), 12), state())
+    r.ok('you can go back to using it at any time', r.do('free', 'desk') == 200 and r.is_(r.add('echo hi'), 'done', 15))
+
+    d = Gridopia(r.dir / 'other')
+    gone = {'a': 1000, 'b': 1000, 'c': None}
+
+    def poll(m, jobs=(), **k):
+        return d.poll({'name': m, 'uid': m, 'takes': ['CPU'], 'slots': 1, 'disk': [0, 1 << 40], 'facts': {'away': gone[m], 'version': 'a' * 64}, 'jobs': [{'id': j, 'try': 1, 'held': h} for j, h in jobs], **k})
+    for m in gone:
+        poll(m)
+    r.ok("a computer that can't tell is not asked to", r.raises(server.Bad, lambda: d.act({'do': 'care', 'id': 'c'}), "can't tell"))
+    d.act({'do': 'off', 'id': 'c'})
+    d.act({'do': 'care', 'id': 'a'})
+    i = d.add({'project': 'p', 'cmd': 'one', 'need': 'any', 'pin': None})['id']
+    at = d.job(i)['machine']
+    other = 'b' if at == 'a' else 'a'
+    d.act({'do': 'care', 'id': at})
+    gone[at] = 3
+    r.ok('the reporter is told when to pause', poll(at, [(i, True)])['care'] == server.IDLE and d.job(i)['held'] > 0)
+    r.ok('a short pause changes nothing', d.job(i)['machine'] == at)
+    d.run('update jobs set held=? where id=?', time.time() - server.HOLD - 1, i)
+    d.dispatch()
+    r.ok('after a long one, a free machine takes over', d.job(i)['machine'] == other and d.job(i)['state'] == 'run' and not d.job(i)['held'], d.job(i))
+    r.ok('and the paused copy is dropped', poll(at, [(i, True)])['stop'] == [i])
+    d.run('insert into jobs(project,cmd,need,slots,pin,files,state,created,lock,known,avoid) values(?,?,?,0,?,?,?,?,?,1,?)', 'p', 'wait for others', 'any', at, '[]', 'wait', time.time(), '', '[]')
+    start = poll(at)['start']
+    r.ok('a job that only waits for others still runs there', len(start) == 1 and start[0]['light'], start)
+
+
+def joining(r):
+    """Updating reporters from the dashboard, and letting new machines in with a one-time code."""
+    mine, new = r.dir / 'old.py', (HERE / 'agent.py').read_text()
+    mine.write_text(new + '\n# an older version\n')
+    r.spawn('shed', mine, '--server', r.url, '--name', 'shed', '--home', r.dir / 'shed', '--takes', 'cpu')
+    r.agent('fresh')
+    r.ready('shed', 'fresh')
+    r.ok('an older reporter is noticed', r.machines()['shed']['old'] == 1 and r.machines()['fresh']['old'] == 0)
+    i = r.add('sleep 4; echo x > out/x', pin='shed')
+    r.is_(i, 'run')
+    r.ok('it can be updated', r.do('update-all', '') == 200 and r.machines()['shed']['want'] and not r.machines()['fresh']['want'])
+    time.sleep(1)
+    k = r.add('echo y > out/y', pin='shed')
+    r.ok('its job finishes first', r.job(k)['state'] == 'wait' and 'updating' in r.job(k)['why'] and r.is_(i, 'done', 15) and r.job(i)['tries'] == 1)
+    r.ok('then it swaps itself', r.until(lambda: r.machines()['shed']['old'] == 0 and not r.machines()['shed']['want'], 25) and mine.read_text() == new and 'an older version' in mine.with_name('old.py.old').read_text(), (r.dir / 'shed.log').read_text()[-600:])
+    r.ok('and takes work again', r.is_(k, 'done', 15) and r.job(k)['tries'] == 1)
+    r.ok('there is nothing left to update', r.do('update', 'shed') == 400)
+
+    import agent, io
+    real, file, was = agent.call, agent.__file__, mine.read_text()
+    for name, text, why in (('one that does not start', 'x = (', 'does not start'), ('one that is damaged', None, 'damaged')):
+        want = hashlib.sha256((text or 'something else').encode()).hexdigest()
+        agent.call, agent.__file__ = lambda *a, **k: io.BytesIO((text or 'cut off').encode()), str(mine)
+        try:
+            r.ok(f'a new version is refused: {name}', r.raises(OSError, lambda: agent.update({}, want), why) and mine.read_text() == was and not mine.with_name('old.py.new').exists())
+        finally:
+            agent.call, agent.__file__ = real, file
+    d = Gridopia(r.dir / 'other')
+    d.poll({'name': 'm', 'uid': 'm', 'takes': ['CPU'], 'slots': 1, 'disk': [0, 1 << 40], 'facts': {'version': 'a' * 64}})
+    d.act({'do': 'update', 'id': 'm'})
+    d.poll({'name': 'm', 'uid': 'm', 'takes': ['CPU'], 'slots': 1, 'disk': [0, 1 << 40], 'facts': {'version': 'a' * 64}, 'trouble': 'Could not update: no'})
+    m = d.state()['ms'][0]
+    r.ok('trouble is shown, and it goes on with the old one', m['trouble'] and not m['want'] and m['old'] == 1)
+    d.poll({'name': 'n', 'uid': 'n', 'takes': ['CPU'], 'slots': 1, 'disk': [0, 1 << 40]})
+    r.ok('one from before this feature is told apart', {m['id']: m['old'] for m in d.state()['ms']}['n'] == 2 and r.raises(server.Bad, lambda: d.act({'do': 'update', 'id': 'n'}), 'Nothing'))
+
+    code = lambda tok=None: r.req('POST', '/api/code', {}, tok)
+    join = lambda c, name='tent', uid='u1': r.req('POST', '/api/join', {'code': c, 'name': name, 'uid': uid}, 'nobody')
+    r.ok('only you can make a code', code('wrong')[0] == 401 and code(r.key)[0] == 401)
+    c = code()[1]['code']
+    r.ok('a name in use is refused, and the code stays good', join(c, 'fresh')[0] == 409)
+    r.ok('a code lets a machine in', join(c.upper()) == (200, {'key': r.key}))
+    r.ok('but only once', join(c)[0] == 401)
+    d.codes['old'] = time.time() - 1
+    r.ok('and not for long', r.raises(server.Bad, lambda: d.join({'code': 'old', 'name': 'x', 'uid': 'x'}), 'does not work'))
+    c = d.code()
+    for x in range(20):
+        r.raises(server.Bad, lambda: d.join({'code': f'guess{x}', 'name': 'x', 'uid': 'x'}))
+    r.ok('guessing ends every open code', r.raises(server.Bad, lambda: d.join({'code': c, 'name': 'x', 'uid': 'x'}), 'does not work'))
+
+
 def group(n, f):
     with tempfile.TemporaryDirectory() as tmp:
         r = Rig(8430 + n, tmp)
@@ -1159,7 +1294,7 @@ def group(n, f):
 
 if __name__ == '__main__':
     with ThreadPoolExecutor() as pool:   # separate servers, so the groups can run side by side
-        want = [(n, f) for n, f in enumerate((jobs, restarts, lost, uploads, labels, removal, placing, safety, lock, phone, team, door, paid, local, watching, renders, pieces)) if f.__name__ in sys.argv[1:] or not sys.argv[1:]]
+        want = [(n, f) for n, f in enumerate((jobs, restarts, lost, uploads, labels, removal, placing, safety, lock, phone, team, door, paid, local, watching, renders, pieces, resting, joining)) if f.__name__ in sys.argv[1:] or not sys.argv[1:]]
         done = list(pool.map(group, *zip(*want)))
     print('\n'.join(l for r in done for l in r.out))
     bad = sum(r.bad for r in done)

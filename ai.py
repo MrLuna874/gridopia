@@ -340,9 +340,11 @@ class Team:
                 self.asks[i] = a
             while not a['done'].wait(1):
                 with self.f.lock:
-                    m = self.f.one('select seen,off,reserved from machines where id=?', name)
+                    m = self.f.one('select seen,off,reserved,care,facts from machines where id=?', name)
                 if not m or m['off'] or m['reserved'] or time.time() - m['seen'] > 30:
                     raise Trouble(f"{model} can't answer, because {name} is {'reserved' if m and m['reserved'] and not m['off'] else 'offline'}")
+                if m['care'] and (json.loads(m['facts'] or '{}').get('away') or 0) < m['care']:
+                    raise Trouble(f"{model} can't answer, because somebody is using {name}")
                 if time.time() > end:
                     raise Trouble(f'{model} on {name} took longer than {LOCAL_WAIT // 60} minutes')
         finally:
@@ -487,7 +489,7 @@ class Team:
         out = []
         for m in self.f.state()['ms']:
             f = m['facts']
-            out.append({'name': m['id'], 'system': m['os'], 'takes': m['takes'], 'jobs_at_once': m['slots'], 'state': 'offline' if m['lost'] or m['off'] else 'reserved' if m['res'] else 'ready', 'busy_percent': round(m['util'] or 0),
+            out.append({'name': m['id'], 'system': m['os'], 'takes': m['takes'], 'jobs_at_once': m['slots'], 'state': 'offline' if m['lost'] or m['off'] else 'reserved' if m['res'] else 'somebody is using it, so it starts nothing until they leave' if m['use'] else 'ready', 'busy_percent': round(m['util'] or 0),
                         'cores': f.get('cores'), 'memory_gb_free_and_total': [round(x / 2**30, 1) for x in f['ram']] if f.get('ram') else None, 'graphics': f.get('gpu') and f['gpu']['name'],
                         'disk_gb_free': round((m['disk'][1] - m['disk'][0]) / 2**30), 'has': [k for k, v in f.get('tools', {}).items() if v], 'can_lock': bool(f.get('lock'))})
         return out

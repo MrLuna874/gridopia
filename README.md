@@ -5,6 +5,7 @@ Turn the computers you already own into one small render farm and job runner. On
 ![The Gridopia dashboard, with three machines sharing work from three projects](dashboard.jpg)
 
 - **One click renders a Blender scene.** Drop in a `.blend` file. Your machines split the frames, redo any that fail, and join them into a video.
+- **It stays out of your way.** Set a computer to work only while nobody is using it. Its jobs freeze when you come back, and go on when you leave.
 - **Jobs go to the right machine.** Gridopia times each kind of job on each machine and picks the one that should finish soonest. It skips machines without the graphics card or program a job needs.
 - **Watch everything live.** See each machine's load, memory, temperature and disk space, and which Claude Code, Codex and Antigravity sessions are working or stuck.
 - **Ask in plain words.** An optional AI team turns "render frames 1 to 200, but leave my laptop free" into jobs. Use plans you already have, pay by use with a limit, or run a local model.
@@ -41,10 +42,10 @@ This is a young project. So far it has run on an Apple laptop, an Ubuntu machine
    To try it on one computer first, leave out `--tailscale`.
 
 2. Open the address it prints and sign in. The password is in `data/secrets.json`.
-3. Click **Connect a machine** and run the command it shows on each computer, including the server if it should do work. Paste the machine key when asked. Later, `python3 agent.py` is enough.
+3. Click **Connect a machine** and run the line it shows on each computer, including the server if it should do work. That connects it, and starts it by itself from then on. The code in the line works once, for 15 minutes.
 4. Click **Render a scene** and choose a Blender file. No Blender? Click **Add a job** and try `echo hello > out/hello.txt`. The file shows up under **Review**.
 
-Options for `agent.py`:
+Options for `agent.py`. The reporter keeps its own copy in `~/.gridopia/`, and changes apply the next time it starts:
 
 | Option | What it does |
 |---|---|
@@ -52,11 +53,21 @@ Options for `agent.py`:
 | `--slots 2` | Runs two jobs at once |
 | `--takes cpu,metal` | Limits the kinds of job: `metal` is Apple graphics, `optix` NVIDIA, `hip` AMD |
 | `--agents off` | Doesn't show this machine's AI sessions in the dashboard |
-| `--startup on` | Starts by itself when you sign in, with no window (Mac and Windows) |
+| `--startup off` | Stops starting by itself. `on` brings it back |
 
-**On Linux**, to start at boot, change the user, folder and name in the two `.service` files, copy them to `/etc/systemd/system/`, then run `sudo systemctl enable --now gridopia-server gridopia-agent`.
+**To start the server at boot on Linux**, change the user, folder and name in the two `.service` files, copy them to `/etc/systemd/system/`, then run `sudo systemctl enable --now gridopia-server`. The other file does the same for the reporter, if you would rather not have it run under your sign-in.
 
-**To update**, run `git pull` on the server and restart it. Then replace `agent.py` on each machine. A reporter started with `--startup on` runs its own copy, `~/.gridopia/agent.py`, and restarts by itself with the new one once it has no jobs.
+**To update**, run `git pull` on the server and restart it. Then open **Machines** and click **Update**. Each machine finishes its jobs, checks that the new reporter starts there, then switches to it. If it doesn't start, the machine keeps the old one and says why. Reporters from before December 25, 2026 can't do this, so run the line from **Connect a machine** on those once.
+
+## Use a computer only when it is free
+
+Click a machine and choose **Use it only when nobody is there**. Gridopia then leaves it alone while somebody uses it:
+
+- Its jobs freeze within a few seconds of the first key or mouse movement, and go on where they stopped once it has been left alone for 5 minutes.
+- A job that stays frozen for 10 minutes starts again on another machine, if one is free and allowed to run it.
+- A frozen job uses no processor or graphics power, but keeps its memory.
+- On Windows, a full-screen game, video or presentation counts as using it. On a Mac, only the keyboard, mouse and trackpad count, so a video doesn't.
+- It works on Mac and Windows. Linux can't tell, so the choice isn't offered there.
 
 ## Render a scene
 
@@ -153,6 +164,7 @@ Alerts are encrypted, so the company that delivers them can't read them.
 ## Security
 
 - **The dashboard password is the key to every machine.** Its holder can run any command and approve any job. Keep `data/` private.
+- **A one-time code** from **Connect a machine** hands a new computer the machine key. It works once, for 15 minutes.
 - **The machine key** lets a computer join and be given jobs, along with the files attached to them.
 - **Don't run it as root or an administrator.** Jobs run as the user who started the reporter.
 - **Jobs you write yourself are not locked.** They run like any command you type. Tick **I didn't write this command** for ones you found or were given.

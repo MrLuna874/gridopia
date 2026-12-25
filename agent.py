@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Gridopia reporter: run this on each machine that should take jobs.
 
-  python3 agent.py --server http://100.x.y.z:8420     first time; asks for the machine key
-  python3 agent.py                                    after that
-  python3 agent.py --startup on                       start by itself from now on, with no window (Mac and Windows)
+  python3 agent.py --server http://100.x.y.z:8420 --join CODE    set up this machine: joins, and starts by itself from now on
+  python3 agent.py --server http://100.x.y.z:8420                run it in this window instead; asks for the machine key the first time
+  python3 agent.py --startup off                                 stop starting by itself
 
 It reports load and disk space, runs the jobs the server hands it, and sends back whatever each job
 writes to its out/ folder. Works on macOS, Linux and Windows. Needs Python 3.9+ and nothing else.
@@ -40,6 +40,78 @@ def problem(e):
         except (ValueError, KeyError, OSError):
             return f'server error {e.code}'
     return str(getattr(e, 'reason', e))
+
+
+# ---- is somebody using this computer?
+def away_time():
+    """Seconds since somebody last touched this computer, or None if it can't tell, as on Linux."""
+    import ctypes as C
+    try:
+        if MAC:
+            f = C.CDLL('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics').CGEventSourceSecondsSinceLastEventType
+            f.restype, f.argtypes = C.c_double, [C.c_int32, C.c_uint32]
+            return max(0.0, f(1, 0xffffffff))
+        if WIN:
+            class Last(C.Structure):
+                _fields_ = [('size', C.c_uint), ('at', C.c_uint)]
+            x, mode = Last(C.sizeof(Last)), C.c_int()
+            if not C.windll.user32.GetLastInputInfo(C.byref(x)):
+                return None
+            if not C.windll.shell32.SHQueryUserNotificationState(C.byref(mode)) and mode.value in (2, 3, 4):
+                return 0.0   # something fills the screen, such as a game played with a controller, a video or a presentation
+            return ((C.windll.kernel32.GetTickCount() - x.at) & 0xffffffff) / 1000
+    except (OSError, AttributeError):
+        pass
+    return None
+
+
+def family(pid):
+    """This program and everything it started, parents first."""
+    kids = collections.defaultdict(list)
+    if WIN:
+        import ctypes as C
+
+        class Entry(C.Structure):
+            _fields_ = [('size', C.c_uint32), ('use', C.c_uint32), ('pid', C.c_uint32), ('heap', C.c_size_t), ('module', C.c_uint32), ('threads', C.c_uint32), ('parent', C.c_uint32), ('base', C.c_long), ('flags', C.c_uint32), ('exe', C.c_wchar * 260)]
+        k = C.WinDLL('kernel32')
+        k.CreateToolhelp32Snapshot.restype = C.c_void_p
+        k.Process32FirstW.argtypes = k.Process32NextW.argtypes = [C.c_void_p, C.POINTER(Entry)]
+        k.CloseHandle.argtypes = [C.c_void_p]
+        h, e = k.CreateToolhelp32Snapshot(2, 0), Entry()
+        e.size = C.sizeof(Entry)
+        more = k.Process32FirstW(h, C.byref(e))
+        while more:
+            kids[e.parent].append(e.pid)
+            more = k.Process32NextW(h, C.byref(e))
+        k.CloseHandle(h)
+    else:
+        for line in output('ps', '-axo', 'pid=,ppid=').splitlines():
+            p, up = map(int, line.split())
+            kids[up].append(p)
+    found = [pid]
+    for p in found:
+        found += [c for c in kids[p] if c and c not in found]
+    return found
+
+
+def freeze(pid, on):
+    """Stop a program where it is, or let it go on. Returns whether that worked."""
+    if not WIN:
+        try:
+            os.kill(pid, signal.SIGSTOP if on else signal.SIGCONT)
+            return True
+        except (ProcessLookupError, PermissionError):
+            return False
+    import ctypes as C
+    k, nt = C.WinDLL('kernel32'), C.WinDLL('ntdll')
+    k.OpenProcess.restype, k.CloseHandle.argtypes = C.c_void_p, [C.c_void_p]
+    nt.NtSuspendProcess.argtypes = nt.NtResumeProcess.argtypes = [C.c_void_p]
+    h = k.OpenProcess(0x0800, False, pid)
+    if not h:
+        return False
+    bad = (nt.NtSuspendProcess if on else nt.NtResumeProcess)(h)
+    k.CloseHandle(h)
+    return not bad
 
 
 # ---- what this machine is doing
@@ -359,7 +431,7 @@ while (Get-Process -Id PARENT -ErrorAction SilentlyContinue) {
 class Load:
     def __init__(self, takes, watching=True):
         self.cpu, self.gpu, self.old, self.radeon, self.temp, self.chip = 0.0, None, None, None, 0.0, 'CPU'
-        self.agents, self.watching = [], watching
+        self.agents, self.watching, self.temps, self.cards = [], watching, None, None
         threading.Thread(target=self.watch_agents, daemon=True).start()
         if MAC or WIN:
             threading.Thread(target=self.watch_temp, daemon=True).start()
@@ -378,18 +450,24 @@ class Load:
     def watch_temp(self):
         """Apple's chip, or an AMD card on Windows. Windows gives the processor's temperature only to administrators."""
         try:
-            p = subprocess.Popen([sys.executable, '-c', MAC_TEMP if MAC else WIN_TEMP], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, **QUIET)
+            p = self.temps = subprocess.Popen([sys.executable, '-c', MAC_TEMP if MAC else WIN_TEMP], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, **QUIET)
             for line in p.stdout:
                 self.temp, self.chip = float(line), 'Chip' if MAC else 'GPU'
         except (OSError, ValueError):
             pass
 
     def watch_radeon(self):
-        p = subprocess.Popen(['powershell', '-NoProfile', '-Command', WATCH_GPU.replace('PARENT', str(os.getpid()))], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, **QUIET)
+        p = self.cards = subprocess.Popen(['powershell', '-NoProfile', '-Command', WATCH_GPU.replace('PARENT', str(os.getpid()))], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, **QUIET)
         for line in p.stdout:
             if line.strip().isdigit():
                 self.radeon = min(100.0, float(line))
         self.radeon = None
+
+    def quit(self):
+        for p in (self.temps, self.cards):
+            if p:
+                p.kill()
+                p.wait()
 
     def times(self):
         """(idle, total) processor time so far, or None on macOS."""
@@ -521,6 +599,7 @@ class Job(threading.Thread):
         self.halt, self.proc, self.over = threading.Event(), None, False
         self.prog, self.stage, self.sent, self.size = Progress(spec['cmd']), 'run', 0, 0
         self.who = {'name': cfg['name'], 'job': spec['id'], 'try': spec['try']}
+        self.frozen, self.icy = [], threading.Lock()   # programs of this job that are paused
 
     def text(self):
         with self.lock:
@@ -528,7 +607,17 @@ class Job(threading.Thread):
 
     def report(self):
         p = (self.sent / self.size if self.size else 0) if self.stage == 'pub' else self.prog.p
-        return {'id': self.spec['id'], 'try': self.spec['try'], 'p': p, 'sent': self.sent, 'size': self.size, 'tail': self.text()}
+        return {'id': self.spec['id'], 'try': self.spec['try'], 'p': p, 'sent': self.sent, 'size': self.size, 'tail': self.text(), 'held': bool(self.frozen)}
+
+    def pause(self, on):
+        """Freeze the job while somebody uses this computer, or let it go on. Called again and again, to catch programs it just started."""
+        with self.icy:
+            if on and self.proc and self.stage == 'run' and self.proc.poll() is None and not self.halt.is_set() and not self.spec.get('light'):
+                self.frozen += [p for p in family(self.proc.pid) if p not in self.frozen and freeze(p, True)]
+            elif self.frozen and not on:
+                for p in self.frozen[::-1]:
+                    freeze(p, False)
+                self.frozen = []
 
     def stubborn(self, fn):
         """Keep trying through network trouble. Stops only if the job is called off."""
@@ -672,6 +761,7 @@ class Job(threading.Thread):
 
     def kill(self):
         p = self.proc
+        self.pause(False)   # a frozen program can't tidy up after itself
         if not p:
             return
         if WIN:
@@ -720,7 +810,7 @@ def only_one(home, wait):
 
 
 def startup(on, home):
-    """Start the reporter at sign-in from now on, or stop doing so. It runs from its own copy in the settings folder."""
+    """Start the reporter by itself from now on, or stop doing so. It runs from its own copy in the settings folder."""
     me, copy = Path(__file__).resolve(), home / 'agent.py'
     if on and me != copy:
         shutil.copyfile(me, copy)
@@ -757,8 +847,61 @@ def startup(on, home):
             winreg.SetValueEx(k, 'Gridopia', 0, winreg.REG_SZ, subprocess.list2cmdline(cmd))
         subprocess.Popen(cmd, creationflags=0x208, close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)   # on its own, with no window
     else:
-        sys.exit('On Linux, use a system service instead. The README has one to copy.')
-    print(f'Done. It is running in the background now and starts whenever you sign in. What it does is in {home / "agent.log"}')
+        unit, ctl = Path.home() / f'.config/systemd/user/{LABEL}.service', ['systemctl', '--user']
+        if not on:
+            subprocess.run([*ctl, 'disable', '--now', unit.name], capture_output=True)
+            unit.unlink(missing_ok=True)
+            return print('It no longer starts by itself, and the background reporter is stopped.')
+        unit.parent.mkdir(parents=True, exist_ok=True)
+        unit.write_text(f'[Unit]\nDescription=Gridopia reporter\n\n[Service]\nExecStart="{sys.executable}" "{copy}" --background --home "{home}"\nEnvironment="PATH={os.environ["PATH"]}"\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n')
+        subprocess.run([*ctl, 'daemon-reload'], capture_output=True)
+        subprocess.run([*ctl, 'enable', unit.name], capture_output=True)
+        p = subprocess.run([*ctl, 'restart', unit.name], capture_output=True, text=True)
+        if p.returncode:
+            sys.exit(f'Linux would not start it: {p.stderr.strip()}\nThe README has a system service you can use instead.')
+        subprocess.run(['loginctl', 'enable-linger'], capture_output=True)
+        if 'yes' not in output('loginctl', 'show-user', str(os.getuid()), '-p', 'Linger'):
+            print('It will stop when you sign out. To keep it running, and start it at boot: sudo loginctl enable-linger $USER')
+    print(f'It is running in the background now and starts by itself from here on. What it does is in {home / "agent.log"}')
+
+
+# ---- updates
+VERSION = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+
+
+def update(cfg, want):
+    """Swap this file for the server's newer one, but only once that one is known to start here."""
+    me = Path(__file__).resolve()
+    if hashlib.sha256(me.read_bytes()).hexdigest() == want:   # the file is new already, only what runs is old
+        return
+    with call(cfg, 'GET', '/agent.py') as r:
+        new = r.read()
+    if hashlib.sha256(new).hexdigest() != want:
+        raise OSError('the download was damaged')
+    tmp = me.with_name(me.name + '.new')
+    try:
+        tmp.write_bytes(new)
+        p = subprocess.run([sys.executable, str(tmp), '--check'], capture_output=True, text=True, timeout=60, **QUIET)
+        if p.returncode or p.stdout.strip() != want:
+            raise OSError('the new version does not start here: ' + ((p.stderr or p.stdout).strip().splitlines() or ['no reason given'])[-1][:200])
+        shutil.copyfile(me, me.with_name(me.name + '.old'))
+        os.replace(tmp, me)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def restart(lock, background):
+    """Start again from the file on disk, with the same settings."""
+    print('Restarting with the new version.', flush=True)
+    args = [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]]
+    if not WIN:
+        os.execv(sys.executable, args)
+    if background:
+        subprocess.Popen(args, creationflags=0x208, close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        os._exit(0)
+    lock.close()   # the new one runs in this same window
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    os._exit(subprocess.call(args))
 
 
 # ---- setup and main loop
@@ -770,9 +913,14 @@ def settings():
     a.add_argument('--slots', type=int, help='jobs to run at once (default: 1)')
     a.add_argument('--agents', choices=('on', 'off'), help='show the AI agents working on this machine in the dashboard (default: on)')
     a.add_argument('--home', default=str(Path.home() / '.gridopia'), help='where settings and job folders are kept')
-    a.add_argument('--startup', choices=('on', 'off'), help='start by itself at sign-in, with no window (Mac and Windows)')
+    a.add_argument('--startup', choices=('on', 'off'), help='start by itself from now on, with no window')
+    a.add_argument('--join', metavar='CODE', help='the one-time code from Connect a machine in the dashboard. Also turns on --startup')
+    a.add_argument('--check', action='store_true', help=argparse.SUPPRESS)
     a.add_argument('--background', action='store_true', help=argparse.SUPPRESS)
     a = a.parse_args()
+    if a.check:   # an older version asks whether this one works here
+        away_time(), detect(), print(VERSION)
+        sys.exit()
     home = Path(a.home).expanduser().resolve()
     home.mkdir(parents=True, exist_ok=True)
     if a.background:   # no window, so keep a log instead
@@ -796,6 +944,12 @@ def settings():
             sys.exit(f"--takes knows cpu, metal, optix and hip, not {bad[0]}")
         c['only'] = [KINDS[k.strip().lower()] for k in a.takes.split(',')]
     c['takes'] = c.get('only') or detect()   # checked at every start, so new hardware is picked up
+    if a.join:
+        try:
+            c['key'] = post({**c, 'key': ''}, '/api/join', {'code': a.join, 'name': c['name'], 'uid': c['uid']})['key']
+        except OSError as e:
+            sys.exit(f'Could not join: {problem(e)}')
+        a.startup = a.startup or 'on'
     if not c.get('key') and a.background:
         sys.exit('There is no machine key. Run agent.py in a terminal once to enter it.')
     if not c.get('key'):
@@ -820,7 +974,17 @@ def main():
         o.reconfigure(errors='replace')
     cfg, home, file, a = settings()
     if a.startup:
-        return startup(a.startup == 'on', home)
+        log = home / 'agent.log'
+        size = log.stat().st_size if log.exists() else 0
+        startup(a.startup == 'on', home)
+        for _ in range(40 if a.join else 0):
+            new = log.read_bytes() if log.exists() else b''
+            if b'Connected to' in new[size if len(new) >= size else 0:]:
+                return print(f"{cfg['name']} is connected. You can close this window and delete the agent.py you downloaded.")
+            time.sleep(.5)
+        if a.join:
+            print('It has not connected yet. If Gridopia already runs in another window here, close that one and this takes over.')
+        return
     lock = only_one(home, a.background)
     if not lock:
         sys.exit('Gridopia is already running on this machine, so there is nothing to start. Changed settings apply the next time it starts.')
@@ -831,8 +995,14 @@ def main():
     load, jobs, thinking, scratch, ok, t = Load(cfg['takes'], cfg.get('agents', True)), {}, set(), 0, None, 0
     threading.Thread(target=load.loop, daemon=True).start()
 
+    try:   # programs an earlier reporter paused and then could not wake, because it was cut off
+        for p in json.loads((home / 'paused.json').read_text()):
+            freeze(int(p), False)
+        (home / 'paused.json').unlink()
+    except (OSError, ValueError, TypeError):
+        pass
     me = Path(__file__).resolve()
-    version = me.stat().st_mtime
+    version, care, resting, trouble = me.stat().st_mtime, 0, False, ''
 
     def quit_(*_):
         raise KeyboardInterrupt
@@ -844,7 +1014,7 @@ def main():
         d = shutil.disk_usage(work)
         gpu = load.gpu is not None and load.gpu >= load.cpu and cfg['takes'] != ['CPU']
         return {'name': cfg['name'], 'uid': cfg['uid'], 'takes': cfg['takes'], 'slots': cfg['slots'], 'os': platform.system(), 'util': load.gpu if gpu else load.cpu,
-                'what': 'Graphics' if gpu else 'Cores', 'disk': [d.total - d.free, d.total], 'scratch': scratch, 'facts': {**load.facts, 'ram': load.ram, 'lock': cfg['lock'], 'models': load.models, 'cpu': load.cpu, 'gpu_use': load.gpu, 'temp': load.temp, 'chip': load.chip}, 'agents': load.agents, **k}
+                'what': 'Graphics' if gpu else 'Cores', 'disk': [d.total - d.free, d.total], 'scratch': scratch, 'facts': {**load.facts, 'ram': load.ram, 'lock': cfg['lock'], 'away': away_time(), 'version': VERSION, 'models': load.models, 'cpu': load.cpu, 'gpu_use': load.gpu, 'temp': load.temp, 'chip': load.chip}, 'agents': load.agents, **k}
     idle = lambda: [d for d in work.iterdir() if d not in [j.dir for j in jobs.values()]]
     print(f"{cfg['name']} takes {', '.join(cfg['takes'])} jobs, {cfg['slots']} at a time. Press Ctrl-C to stop.", flush=True)
     try:
@@ -853,8 +1023,21 @@ def main():
                 del jobs[i]
             if time.time() - t > 60:
                 scratch, t = sum(map(size_of, idle())), time.time()
+            gone = away_time() if care else None   # decided here, so it works without the server too
+            rest = gone is not None and gone < care
+            for j in list(jobs.values()):
+                j.pause(rest)
+            if rest != resting:
+                print('Somebody is using this computer, so its jobs pause.' if rest else 'Nobody is using this computer, so its jobs go on.', flush=True)
+                resting = rest
+            ice = [p for j in jobs.values() for p in j.frozen]
+            if ice:
+                (home / 'paused.json').write_text(json.dumps(ice))
+            else:
+                (home / 'paused.json').unlink(missing_ok=True)
             try:
-                r = post(cfg, '/api/machine/poll', about(jobs=[j.report() for j in jobs.values()], thinking=list(thinking)))
+                r = post(cfg, '/api/machine/poll', about(jobs=[j.report() for j in jobs.values()], thinking=list(thinking), trouble=trouble))
+                care, trouble = r.get('care') or 0, ''
                 if ok is not True:
                     print(f"Connected to {cfg['server']}", flush=True)
                 ok = True
@@ -872,6 +1055,15 @@ def main():
                     if s['id'] not in jobs:
                         jobs[s['id']] = Job(cfg, work, s)
                         jobs[s['id']].start()
+                if r.get('update') and not jobs and not thinking:
+                    try:
+                        update(cfg, r['update'])
+                    except (OSError, subprocess.SubprocessError) as e:
+                        trouble = f'Could not update: {problem(e)}'[:300]
+                        print(trouble, flush=True)
+                    else:
+                        load.quit()
+                        restart(lock, a.background)
             except (OSError, ValueError) as e:
                 why = problem(e)
                 if isinstance(e, urllib.error.HTTPError) and e.code in (400, 401, 409) and ok is None:
@@ -884,11 +1076,8 @@ def main():
                 ok = False
             new = me.stat().st_mtime if a.background and not jobs and not thinking and me.exists() else version
             if new != version and time.time() - new > 5:   # a newer copy was put here: let it take over
-                print('Restarting with the new version.', flush=True)
-                if WIN:
-                    subprocess.Popen([sys.executable, *sys.argv], creationflags=0x208, close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    return
-                sys.exit(1)   # macOS starts it again
+                load.quit()
+                restart(lock, a.background)
             time.sleep(2)
     except KeyboardInterrupt:
         print('Stopping. Unfinished jobs go back in the queue.', flush=True)

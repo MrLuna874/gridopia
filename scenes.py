@@ -84,7 +84,7 @@ class Scenes:
         """Machines that could render right now, leaving out these."""
         out = []
         for m in self.f.all('select * from machines where uid is not null'):
-            away = m['off'] or m['reserved'] or time.time() - m['seen'] > 15
+            away = m['off'] or m['reserved'] or (m['care'] and (json.loads(m['facts'] or '{}').get('away') or 0) < m['care']) or time.time() - m['seen'] > 15
             if m['id'] not in avoid and json.loads(m['facts'] or '{}').get('tools', {}).get('blender') is not False and (also_away or not away):
                 out.append(m)
         return out

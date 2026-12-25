@@ -20,6 +20,9 @@ LITTLE = 5 << 30    # bytes of free disk space that are worth an alert
 REQUEUE = 45      # seconds before its jobs go back in the queue
 MOST = 200        # unfinished jobs one project's key may have
 MAX_TRIES = 3     # a job that loses its machine this many times is marked failed
+IDLE = 300        # seconds without a key or mouse before a computer counts as free, if you ask for that
+HOLD = 600        # seconds a job may stay paused before another free machine takes it over
+CODE = 900        # seconds a one-time code for a new machine works
 KINDS = ('CPU', 'Metal', 'OptiX', 'HIP')   # Metal is Apple graphics, OptiX NVIDIA, HIP AMD
 NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._ -]{0,39}')
 SHA = re.compile(r'[0-9a-f]{64}')
@@ -52,6 +55,7 @@ ADDED = (('machines', 'facts', "text default '{}'"), ('jobs', 'units', 'int defa
          ('jobs', 'req', 'int default 0'), ('jobs', 'avoid', "text default '[]'"), ('jobs', 'prefer', "text default ''"), ('jobs', 'start', 'real default 0'), ('jobs', 'fixes', 'int default 0'), ('jobs', 'note', "text default ''"),
          ('calls', 'via', "text default ''"), ('calls', 'cost', 'real default 0'),
          ('jobs', 'label', "text default ''"), ('jobs', 'door', 'int default 0'),
+         ('machines', 'care', 'int default 0'), ('machines', 'want', 'int default 0'), ('jobs', 'held', 'real default 0'), ('jobs', 'froze', 'int default 0'),   # care: take work only after this many seconds of nobody using it. want: an update was asked for. held: paused since
          ('jobs', 'scene', 'int default 0'), ('jobs', 'part', "text default ''"), ('jobs', 'lo', 'int default 0'))   # door: sent with a project's own key. label: which part of the project it belongs to. These are columns newer than the first version
 
 
@@ -100,6 +104,7 @@ class Gridopia:
         self.hist = collections.defaultdict(lambda: collections.deque([0] * 60, 60))
         self.last_start = None
         self.agents, self.dropped, self.told = {}, {}, {}   # AI agents by machine, machines that vanished while working, and what was already reported
+        self.codes, self.wrong, self.trouble, self.newest = {}, 0, {}, (0, '')   # one-time codes for new machines, wrong guesses at them, updates that failed, and the reporter's current version
         self.batches = {}   # project: how its current run of jobs is going, for alerts
         self.alerts = alerts.Alerts(self.data, self.device_gone)
         self.team = ai.Team(self)
@@ -147,6 +152,37 @@ class Gridopia:
         j = self.one('select * from jobs where id=?', i)
         need(j, 'No such job', 404)
         return j
+
+    def version(self):
+        """Which reporter this server hands out."""
+        f = HERE / 'agent.py'
+        at = f.stat().st_mtime_ns
+        if self.newest[0] != at:
+            self.newest = at, hashlib.sha256(f.read_bytes()).hexdigest()
+        return self.newest[1]
+
+    # ---- new machines
+    def code(self):
+        """A code that lets one new machine in. It is short, so it works once and not for long."""
+        now = time.time()
+        self.codes = {c: t for c, t in self.codes.items() if t > now}
+        c = ''.join(secrets.choice('abcdefghjkmnpqrstuvwxyz23456789') for _ in range(12))
+        self.codes[c], self.wrong = now + CODE, 0
+        return c
+
+    def join(self, b):
+        code, name, uid = str(b.get('code')).strip().lower(), b.get('name'), b.get('uid')
+        if self.codes.get(code, 0) < time.time():
+            self.wrong += 1
+            if self.wrong >= 20:   # somebody is guessing
+                self.codes.clear()
+            raise Bad('That code does not work. Codes work once, for 15 minutes. Open Connect a machine in the dashboard for a new one', 401)
+        need(isinstance(name, str) and NAME.fullmatch(name), 'Machine names use letters, numbers, spaces, dots and dashes, up to 40')
+        m = self.one('select uid,seen from machines where id=?', name)
+        need(not m or m['uid'] == uid or time.time() - m['seen'] > REQUEUE, f'Another machine is already connected as {name}. Add --name and a different one', 409)
+        del self.codes[code]
+        self.say(f'{name} joined with a one-time code')
+        return {'key': self.key}
 
     # ---- alerts
     def device_gone(self, endpoint):
@@ -210,7 +246,7 @@ class Gridopia:
         paused = {p['id'] for p in self.all('select id from projects where paused=1')}
         wait = self.all("select * from jobs where state='wait' and start<=? order by id", now)
         self.run("update jobs set why='waiting for its start time' where state='wait' and start>? and why!='waiting for its start time'", now)
-        active = self.all("select project,label,machine,slots,cmd,units,p,started from jobs where state='run'")
+        active = self.all("select * from jobs where state='run'")
         speeds, runs = {}, {}
         for s in self.all('select * from speeds'):
             k = s['project'], s['kind'], s['machine']
@@ -229,7 +265,7 @@ class Gridopia:
         busy = {}   # seconds until each machine is through with what it runs; None if unknown
         for j in active:
             gone, t = now - j['started'], takes_time(j, j['machine'])
-            left = gone * (1 - j['p']) / j['p'] if j['p'] and j['p'] > .05 else max(0, t - gone) if t else None
+            left = None if j['held'] else gone * (1 - j['p']) / j['p'] if j['p'] and j['p'] > .05 else max(0, t - gone) if t else None
             was = busy.get(j['machine'], 0)
             busy[j['machine']] = None if left is None or was is None else max(was, left)
 
@@ -280,6 +316,10 @@ class Gridopia:
                 return 'is taken offline'
             if m['reserved']:
                 return 'is reserved'
+            if m['want']:
+                return 'is updating'
+            if in_use(m) and j['slots']:   # a job that only waits for others doesn't get in anybody's way
+                return 'is being used'
             if m['slots'] < j['slots']:
                 return 'has too few slots'
             if m['slots'] - used[m['id']] < j['slots']:
@@ -310,7 +350,7 @@ class Gridopia:
             load[j['project']] += 1
             t, was = takes_time(j, m['id']), busy.get(m['id'], 0)
             busy[m['id']] = None if t is None or was is None else max(was, t)
-            self.run("update jobs set state='run',machine=?,tries=tries+1,p=null,sent=0,size=0,tail='',why='',pick=?,started=?,finished=null,code=null where id=?", m['id'], pick, now, j['id'])
+            self.run("update jobs set state='run',machine=?,tries=tries+1,p=null,sent=0,size=0,tail='',why='',held=0,froze=0,pick=?,started=?,finished=null,code=null where id=?", m['id'], pick, now, j['id'])
             self.last_start = now
             if not j['scene']:
                 self.say(f"{called(j)}, job {j['id']} started on {m['id']}")
@@ -321,6 +361,13 @@ class Gridopia:
                    f"{j['pin']} is not connected" if j['pin'] else 'no machines connected' if not ms else 'the machines that could do it are being left free' if j['avoid'] != '[]' else f"no connected machine takes {j['need']}")
             if why != j['why']:
                 self.run('update jobs set why=? where id=?', why, j['id'])
+        # A job that has been paused for a while moves to a machine nothing else needs.
+        for j in active:
+            if j['held'] and now - j['held'] > HOLD and not j['pin']:
+                to = [m['id'] for m in ms if m['id'] != j['machine'] and fits(j, m) and not block(j, m)]
+                if to and self.run("update jobs set state='wait',machine=null,p=null,held=0,tries=? where id=? and state='run'", max(0, j['tries'] - 1), j['id']).rowcount:
+                    self.say(f"{called(j)}, job {j['id']} moves on, because {j['machine']} is still being used")
+                    return self.dispatch()
 
     def give_back(self, m, reason, count=True):
         """Return a machine's unfinished jobs to the queue."""
@@ -381,7 +428,16 @@ class Gridopia:
         util = min(100.0, max(0.0, float(b.get('util') or 0)))
         self.run('update machines set uid=?,takes=?,slots=?,os=?,util=?,what=?,disk=?,scratch=?,seen=? where id=?', uid, json.dumps(takes), slots,
                  str(b.get('os', ''))[:40], util, 'Graphics' if b.get('what') == 'Graphics' else 'Cores', json.dumps([float(x) for x in b['disk']][:2]), int(b.get('scratch') or 0), now, name)
-        self.run('update machines set facts=? where id=?', json.dumps(clean(b.get('facts'))), name)
+        facts = clean(b.get('facts'))
+        self.run('update machines set facts=? where id=?', json.dumps(facts), name)
+        if b.get('trouble'):
+            self.trouble[name] = str(b['trouble'])[:300]
+            self.run('update machines set want=0 where id=?', name)
+            self.say(f'{name}: {self.trouble[name]}')
+        elif old and old['want'] and facts['version'] == self.version():
+            self.trouble.pop(name, None)
+            self.run('update machines set want=0 where id=?', name)
+            self.say(f'{name} is up to date')
         self.hist[name].append(round(util))
         self.dropped.pop(name, None)
         self.watch_over(name, clean_agents(b.get('agents')), json.loads(old['disk']) if old else None, b['disk'])
@@ -396,14 +452,19 @@ class Gridopia:
             p = r.get('p')
             self.run("update jobs set p=?,sent=?,size=?,tail=? where id=? and machine=? and tries=? and state in('run','pub')",
                      None if p is None else min(1.0, max(0.0, float(p))), int(r.get('sent') or 0), int(r.get('size') or 0), str(r.get('tail', ''))[-20000:], r['id'], name, r['try'])
+            if r.get('held'):
+                self.run("update jobs set held=?,froze=1 where id=? and machine=? and tries=? and held=0 and state='run'", now, r['id'], name, r['try'])
+            else:
+                self.run('update jobs set held=0 where id=? and machine=? and held>0', r['id'], name)
         self.dispatch()
         mine = {j['id']: j for j in self.all("select * from jobs where machine=? and state in('run','pub')", name)}
         clear = bool(old and old['clear'])
         if clear:
             self.run('update machines set clear=0 where id=?', name)
-        return {'clear': clear, 'think': self.team.hand(name, b.get('thinking') or []),
+        want = self.one('select want from machines where id=?', name)['want']
+        return {'clear': clear, 'care': old['care'] if old else 0, 'update': self.version() if want and not mine else '', 'think': self.team.hand(name, b.get('thinking') or []),
                 'stop': [i for i, t in have.items() if i not in mine or mine[i]['tries'] != t],
-                'start': [{'id': j['id'], 'try': j['tries'], 'project': j['project'], 'cmd': (for_windows(j['cmd']) if b.get('os') == 'Windows' else j['cmd']) + (' cpu' if j['part'] == 'piece' and takes == ['CPU'] else ''), 'files': json.loads(j['files']), 'lock': j['lock'] if (b.get('facts') or {}).get('lock') else ''}
+                'start': [{'id': j['id'], 'try': j['tries'], 'project': j['project'], 'cmd': (for_windows(j['cmd']) if b.get('os') == 'Windows' else j['cmd']) + (' cpu' if j['part'] == 'piece' and takes == ['CPU'] else ''), 'files': json.loads(j['files']), 'light': not j['slots'], 'lock': j['lock'] if (b.get('facts') or {}).get('lock') else ''}
                           for j in mine.values() if j['id'] not in have]}
 
     def watch_over(self, name, now, before, disk):
@@ -444,7 +505,8 @@ class Gridopia:
             if j['state'] == 'run':
                 self.run('delete from outputs where job=?', j['id'])
                 self.run("update jobs set state='pub',p=0,size=?,tail=? where id=?", int(b['size']), tail, j['id'])
-                self.learn({**j, 'tail': tail}, now - j['started'])
+                if not j['froze']:   # its clock ran on while it was paused
+                    self.learn({**j, 'tail': tail}, now - j['started'])
                 if not j['scene']:
                     self.say(f'{what} finished on {who}, publishing')
         elif j['scene']:
@@ -604,6 +666,19 @@ class Gridopia:
             self.say(f"{i} {'brought online' if m['off'] else 'taken offline'}")
             if not m['off']:
                 self.give_back(i, 'stopped its work', count=False)
+        elif do in ('care', 'free'):
+            m = self.machine(i)
+            need(do == 'free' or json.loads(m['facts'] or '{}').get('away') is not None, f"{i} can't tell whether somebody is using it. That works on Mac and Windows, with the newest reporter")
+            self.run('update machines set care=? where id=?', IDLE if do == 'care' else 0, i)
+            self.say(f"{i} takes work {'only while nobody is using it' if do == 'care' else 'at any time'}")
+        elif do in ('update', 'update-all'):
+            now = time.time()
+            old = [m['id'] for m in self.all('select * from machines') if do == 'update-all' or m['id'] == i if now - m['seen'] <= OFFLINE and self.old(m) == 1]
+            need(old, 'Nothing to update')
+            for x in old:
+                self.trouble.pop(x, None)
+                self.run('update machines set want=1 where id=?', x)
+            self.say(f"Updating {', '.join(old)}")
         elif do == 'forget':
             m = self.machine(i)
             need(time.time() - m['seen'] > OFFLINE, 'Stop the reporter on that machine first')
@@ -675,12 +750,17 @@ class Gridopia:
         self.dispatch()
         return {}
 
+    def old(self, m):
+        """0: this machine has the newest reporter. 1: it can be updated from here. 2: it is too old for that."""
+        v = json.loads(m['facts'] or '{}').get('version')
+        return 2 if not v else int(v != self.version())
+
     def state(self):
         now = time.time()
         ms = [{'id': m['id'], 'takes': json.loads(m['takes']), 'slots': m['slots'], 'os': m['os'], 'util': m['util'], 'what': m['what'], 'disk': json.loads(m['disk']), 'scratch': m['scratch'],
-               'lost': now - m['seen'] > OFFLINE, 'off': bool(m['off']), 'res': bool(m['reserved']), 'hist': list(self.hist[m['id']]), 'pos': m['pos'], 'facts': json.loads(m['facts'] or '{}')}
+               'lost': now - m['seen'] > OFFLINE, 'off': bool(m['off']), 'res': bool(m['reserved']), 'use': in_use(m), 'care': m['care'], 'old': self.old(m), 'want': bool(m['want']), 'trouble': self.trouble.get(m['id'], ''), 'hist': list(self.hist[m['id']]), 'pos': m['pos'], 'facts': json.loads(m['facts'] or '{}')}
               for m in self.all('select * from machines where uid is not null order by pos')]
-        jobs = self.all("select id,project q,label,need,slots,pin,machine m,state,p,sent,size,why,started,lock,start,scene,part,lo,units from jobs where state in('wait','run','pub') order by id limit 2000")
+        jobs = self.all("select id,project q,label,need,slots,pin,machine m,state,p,sent,size,why,started,lock,start,held,scene,part,lo,units from jobs where state in('wait','run','pub') order by id limit 2000")
         live = {j['q'] for j in jobs}
         doors = {d['project']: {'made': d['made'], 'used': d['used']} for d in self.all('select * from doors')}
         qs = [{'id': p['id'], 'paused': bool(p['paused']), 'pos': p['pos'], 'door': doors.get(p['id'])} for p in self.all('select * from projects order by pos')
@@ -737,6 +817,12 @@ def span(s):
     return f'{s:.0f} s' if s < 90 else f'{s / 60:.0f} min' if s < 5400 else f'{s / 3600:.1f} h'
 
 
+def in_use(m):
+    """Is somebody at this computer who asked to be left alone?"""
+    away = json.loads(m['facts'] or '{}').get('away')
+    return bool(m['care'] and away is not None and away < m['care'])
+
+
 def part(x):
     return min(100.0, max(0.0, float(x))) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
 
@@ -760,6 +846,7 @@ def clean(f):
             'gpu': {'name': str(gpu.get('name', ''))[:60], 'mem': int(gpu.get('mem') or 0)} if isinstance(gpu, dict) else None,
             'tools': {t: bool(tools[t]) for t in TOOLS if t in tools} if isinstance(tools, dict) else {},
             'cpu': part(f.get('cpu')), 'gpu_use': part(f.get('gpu_use')), 'temp': (t if isinstance(t := f.get('temp'), (int, float)) and 0 < t < 130 else None), 'chip': f['chip'] if f.get('chip') in ('CPU', 'GPU', 'Chip') else 'CPU',
+            'away': round(a, 1) if isinstance(a := f.get('away'), (int, float)) and not isinstance(a, bool) and 0 <= a < 1e9 else None, 'version': v if isinstance(v := f.get('version'), str) and SHA.fullmatch(v) else '',
             'models': [{'name': m['name'], 'size': int(m.get('size') or 0)} for m in (f.get('models') if isinstance(f.get('models'), list) else [])[:40] if isinstance(m, dict) and isinstance(m.get('name'), str) and MODEL.fullmatch(m['name'])]}
 
 
@@ -881,6 +968,16 @@ class Handler(BaseHTTPRequestHandler):
                 raise Bad('That password is not right', 401)
             return self.reply({}, head=[('Set-Cookie', f'gridopia={F.session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000')])
 
+        if route == 'POST /api/join':
+            b = self.body()
+            try:
+                with F.lock:
+                    r = F.join(b)
+            except Bad as e:
+                time.sleep(1 if e.code == 401 else 0)
+                raise
+            return self.reply(r)
+
         if u.path.startswith('/api/machine/'):
             need(self.is_machine(), 'The machine key is not right', 401)
             if route == 'POST /api/machine/poll':
@@ -949,6 +1046,10 @@ class Handler(BaseHTTPRequestHandler):
             with F.lock:
                 s = F.state()
             return self.reply({**s, 'open': self.server.others, 'server': self.server.label, 'https': self.server.https})
+        if route == 'POST /api/code':
+            self.body()
+            with F.lock:
+                return self.reply({'code': F.code(), 'key': F.key})
         if route == 'GET /api/key':
             return self.reply({'key': F.key})
         if route == 'GET /api/job':
