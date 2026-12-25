@@ -1,0 +1,592 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gridopia</title>
+<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Gridopia">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%230f0f10' d='M0 0h32v32H0z'/%3E%3Cpath fill='%23b9b6b0' d='M3 14h8v18H3zM12 4h9v28h-9zM22 18h7v14h-7z'/%3E%3Cpath fill='%23ff9a3d' d='M14.500 9h4v4h-4z'/%3E%3C/svg%3E">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#f7f6f3,#0e0e10);--card:light-dark(#fff,#151517);--line:light-dark(#dedbd4,#29292c);
+--ink:light-dark(#18181a,#eeedea);--mute:light-dark(#5f5d58,#98968f);--lamp:light-dark(#a34700,#ff9a3d);
+--sel:color-mix(in srgb,var(--lamp) 16%,var(--card));--bad:light-dark(#b3261e,#ff8073);
+--wall:light-dark(#8b8882,#4a4947);--wall2:light-dark(#6a6761,#252524);--far:light-dark(#e6e2da,#1b1816);--pane:light-dark(#4d4a45,#111113);--on:light-dark(#ffb45e,#ff9a3d);--on2:light-dark(#ffe0ae,#ffe1b3)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip;font-variant-numeric:tabular-nums}
+button,select{font:inherit;color:inherit}
+button{background:none;border:0;padding:0;cursor:pointer;text-align:left}
+a{color:inherit;text-decoration:none}
+:focus-visible{outline:2px solid var(--lamp);outline-offset:2px;border-radius:4px}
+h1,h2,h3,p{margin:0}
+.wrap{max-width:1240px;margin:auto;padding-inline:clamp(16px,4vw,48px)}
+.mute{color:var(--mute)}.lamp{color:var(--lamp)}
+svg{display:block}
+
+.top{border-bottom:1px solid var(--line)}
+.top .wrap{display:flex;align-items:center;gap:clamp(16px,3vw,36px)}
+.brand{display:flex;gap:10px;align-items:center;font-weight:600;font-size:18px;letter-spacing:-.01em;flex:none}
+nav{display:flex;overflow-x:auto;scrollbar-width:none;gap:clamp(16px,2.4vw,30px);flex:1}
+nav a{display:flex;align-items:center;gap:7px;height:60px;color:var(--mute);border-bottom:2px solid transparent;flex:none}
+nav a:focus-visible{outline-offset:-3px}nav a:hover{color:var(--ink)}nav a[aria-current]{color:var(--ink);border-color:var(--lamp)}nav a[aria-current] svg{color:var(--lamp)}
+.head{display:flex;align-items:center;height:156px;gap:20px;border-bottom:1px solid var(--line)}
+.head h1{font-size:34px;font-weight:600;letter-spacing:-.025em;flex:none}
+#art{flex:1;height:100%;-webkit-mask:linear-gradient(90deg,transparent,#000 30%,#000 96%,transparent);mask:linear-gradient(90deg,transparent,#000 30%,#000 96%,transparent)}#art svg{width:100%;height:100%}
+#art text{fill:var(--mute);font-size:12px}
+.ctl{display:flex;align-items:center;gap:2px;flex:none}
+.live{display:flex;align-items:center;gap:8px;height:44px;padding-inline:8px}.live .dot{background:var(--lamp)}.live.off{color:var(--bad)}.live.off .dot{background:var(--bad)}
+.dot{width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.live:not(.off) .dot{animation:pulse 2s infinite}@keyframes pulse{50%{opacity:.35}}
+.ico{width:44px;height:44px;display:grid;place-items:center;color:var(--mute)}.ico:hover{color:var(--ink)}
+.w{fill:var(--pane);transition:fill .9s}.w.on{fill:var(--on)}.w.on.p{fill:var(--on2)}
+.mast{fill:var(--wall2)}.up .mast{fill:#ff5a2b;animation:blink 2.4s steps(1) infinite}@keyframes blink{70%{fill:var(--wall2)}}
+.tw{transition:opacity .9s}.tw.gone{opacity:.35}
+.stats{display:grid;grid-template-columns:repeat(5,1fr) auto;gap:16px;padding-block:18px;border-bottom:1px solid var(--line);align-items:center}
+.stats dl{margin:0}.stats dt{color:var(--mute)}.stats dd{margin:2px 0 0;font-size:30px;line-height:1.15;font-weight:600}
+.act{text-align:right}
+.link{color:var(--lamp);min-height:32px;display:inline-flex;align-items:center;gap:6px}a.lamp{color:var(--lamp)}.link:hover{text-decoration:underline;text-underline-offset:3px}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:8px 20px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-block:8px}
+.chips{display:flex;flex-wrap:wrap;column-gap:22px}
+.chips button{height:40px;color:var(--mute);font-weight:500}.chips button:hover{color:var(--ink)}
+.chips [aria-pressed=true]{color:var(--lamp)}.chips small{font-size:13px;margin-left:4px;opacity:.8}
+.seg{display:flex;border:1px solid var(--line);border-radius:8px;padding:2px}
+.seg button{height:34px;padding-inline:14px;border-radius:6px;color:var(--mute)}
+.seg [aria-pressed=true]{background:var(--sel);color:var(--lamp)}
+.key{display:flex;flex-wrap:wrap;gap:4px 24px;color:var(--mute)}
+.key span{display:flex;align-items:center;gap:8px}
+.key i{width:24px;border-top:2px solid var(--lamp)}.key .d{border-top-style:dashed}.key .p{border-top-style:dotted}
+
+.stage{position:relative;display:grid;grid-template-columns:minmax(0,300fr) minmax(56px,330fr) minmax(0,400fr);padding-block:26px 32px}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.page h2{margin-top:36px}.stage h2,.page h2{font-size:16px;font-weight:600;margin-bottom:16px}.stage h2 small,.page h2 small{font-weight:400;font-size:13px;color:var(--mute);margin-left:6px}
+.col{display:flex;flex-direction:column}
+.list{flex:1;display:flex;flex-direction:column;justify-content:space-between;gap:14px}
+#ms{grid-column:3}
+#ms .list.few{justify-content:flex-start;gap:24px}
+.q{display:flex;align-items:center;gap:14px;width:100%;min-height:72px;padding:12px 16px;background:var(--card);border:1px solid var(--line);border-radius:10px;transition:opacity .25s,border-color .25s}
+.q:hover,.q.on{border-color:var(--c)}
+.q>div{flex:1}.q svg{color:var(--c);flex:none;width:42px;height:42px}
+.q.run svg{animation:spin 24s linear infinite}@keyframes spin{to{transform:rotate(1turn)}}
+.q b,.m b{display:block;font-weight:600;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub{font-size:13px;color:var(--mute);display:block}
+.track{height:3px;background:var(--line);margin-top:7px;display:block;border-radius:2px;overflow:hidden}
+.track i{display:block;height:100%;background:var(--c,var(--ink));transition:width 1s linear}
+.m{display:flex;align-items:center;gap:14px;width:100%;transition:opacity .25s;border-radius:8px}
+.m .tile{width:66px;height:46px;border-radius:7px;flex:none;color:var(--c);background:color-mix(in srgb,var(--c) 24%,var(--bg));box-shadow:0 0 0 1px color-mix(in srgb,var(--c) 45%,var(--bg))}
+.m:hover .tile,.m.on .tile{background:color-mix(in srgb,var(--c) 40%,var(--bg))}
+.m .nm{flex:1}.m .nm .sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.m .st{text-align:right;flex:none;font-size:13px}
+.tag{display:inline-flex;align-items:center;gap:7px;color:var(--c);white-space:nowrap}.tag .dot{width:6px;height:6px}
+.dim{opacity:.28}
+#tip{position:absolute;z-index:3;pointer-events:none;background:var(--ink);color:var(--bg);padding:7px 10px;border-radius:7px;font-size:13px;max-width:240px;transform:translate(-50%,calc(-100% - 14px))}
+#tip b{display:block;font-weight:600}
+
+.foot{display:flex;flex-wrap:wrap;gap:4px 28px;align-items:center;border-top:1px solid var(--line);padding-block:12px 40px;color:var(--mute)}
+.foot .good{color:var(--ink);display:flex;align-items:center;gap:8px}.foot a{margin-left:auto}
+
+.page{padding-block:8px 32px;min-height:420px}
+.row{display:grid;align-items:center;gap:6px 20px;padding-block:12px;border-bottom:1px solid var(--line)}
+.row b{font-weight:600}
+.facts{margin-top:10px!important;display:grid;grid-template-columns:minmax(90px,auto) minmax(0,1fr);gap:8px 20px;margin:0}.facts dt{color:var(--mute);min-width:0}.facts dd{margin:0}.facts code{display:block;font-size:12px;opacity:.8;max-width:min(260px,36vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rm{grid-template-columns:minmax(0,1.3fr) 90px minmax(0,1.4fr) minmax(0,1fr) 84px}
+.rm>.m{pointer-events:none}
+.rs{grid-template-columns:130px minmax(0,1fr) 190px 120px}
+.rs .track{height:12px;margin:0}
+.ra{grid-template-columns:84px minmax(0,1fr)}
+.rr{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 90px}
+.btn{border:1px solid var(--line);border-radius:7px;min-height:40px;padding:0 14px;text-align:center;background:var(--card)}
+.btn:hover{border-color:var(--mute)}.btn:disabled{opacity:.45;cursor:default}
+.btn.main{background:var(--lamp);border-color:var(--lamp);color:var(--bg);font-weight:600}
+.lede{display:flex;justify-content:space-between;align-items:center;gap:16px;padding-block:12px;color:var(--mute);border-bottom:1px solid var(--line);min-height:64px}
+.spark{width:100%;height:32px;color:var(--c)}
+
+dialog{border:1px solid var(--line);border-radius:14px;background:var(--bg);color:var(--ink);padding:22px;width:min(460px,calc(100vw - 32px));max-height:85vh;overflow:auto}
+dialog::backdrop{background:#0009}
+dialog header{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px}dialog h3{font-size:20px;font-weight:600;letter-spacing:-.01em}
+.job{padding-block:10px;border-bottom:1px solid var(--line)}.job div{display:flex;justify-content:space-between;gap:12px}
+.acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
+label{display:block;margin-top:14px;color:var(--mute)}
+select{display:block;width:100%;height:44px;margin-top:4px;font-size:16px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:7px;padding-inline:10px}
+
+.bad{color:var(--bad)}
+#qs.few{justify-content:flex-start}
+.none{border:1px dashed var(--line);border-radius:10px;padding:18px}.none p{color:var(--mute);margin:4px 0 14px}
+[aria-invalid]{border-color:var(--bad)!important;outline:2px solid var(--bad)}#n-e:not(:empty){margin-top:12px;padding:10px 12px;border:1px solid var(--bad);border-radius:8px;font-weight:600}
+.rj,.rc{grid-template-columns:minmax(0,1fr) auto}
+#v-ai textarea{width:100%;margin-top:8px;resize:vertical;font:inherit;font-size:16px;line-height:1.5}#a-f>label{font-weight:600}#a-f{margin:16px 0 20px}#a-n{align-self:center;overflow-wrap:anywhere}
+.sr{position:absolute;width:1px;height:1px;opacity:0}.sr:focus-visible~.mute{outline:2px solid var(--lamp)}label.btn{cursor:pointer;margin:0;display:inline-flex;align-items:center;color:var(--ink);font-size:inherit}
+.rp{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px}.rp>b{flex:1 1 230px}.rp>p{flex-basis:100%;margin:0}.pick{display:flex;gap:8px;align-items:center;max-width:100%}.pick select{min-width:0}@media(max-width:600px){#v-ai .pick:has(select){flex:1 1 100%}#v-ai .pick select{flex:1;max-width:none}}#a-m p{margin:6px 0}
+.said{font-weight:600;white-space:pre-wrap;overflow-wrap:anywhere}#v-ai select{max-width:min(300px,46vw)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.chips button{display:flex;gap:8px;padding:6px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card)}.chips button:hover{border-color:var(--lamp)}
+.rq p{margin:6px 0 0}.lede .btn{flex:none}.cmd+div>p{margin-top:12px}.rq .cmd{max-height:150px;overflow:auto}.rr code{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--mute)}
+nav .n{font-style:normal;font-size:12px;font-weight:600;line-height:18px;min-width:18px;padding:0 5px;border-radius:9px;text-align:center;background:var(--lamp);color:var(--bg)}
+.ask{display:flex;justify-content:space-between;gap:12px;margin-top:16px;padding:12px 16px;border:1px solid var(--lamp);border-radius:10px;color:var(--lamp);font-weight:600}
+.wrong{border-color:var(--bad);color:var(--bad)}
+.m .vit{flex:0 0 calc(100% - 80px);font-size:13px;color:var(--mute);margin:-6px 0 0 80px;white-space:normal}.m{flex-wrap:wrap}.m .nm{min-width:0}
+.vits{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px 20px}.vits span{color:var(--mute);font-size:13px}.vits b{display:block;color:var(--ink);font-size:15px}.vits .track{margin-top:4px}.rm>:nth-child(6){grid-column:1/-1}
+.rg{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) 190px}.rg b{overflow-wrap:anywhere}.rd{grid-template-columns:130px minmax(0,1fr) 90px}.rd .track{height:12px;margin:0}
+.tick{display:flex;gap:10px;align-items:flex-start;color:var(--ink)}.tick input{width:18px;height:18px;min-height:0;flex:none;margin:2px 0 0;accent-color:var(--lamp)}
+input,textarea{display:block;width:100%;min-height:44px;margin-top:4px;font:inherit;font-size:16px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:7px;padding:10px}
+textarea,pre{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}textarea{resize:vertical}
+pre{margin:12px 0 0;padding:10px 12px;background:var(--card);border:1px solid var(--line);border-radius:7px;white-space:pre-wrap;overflow-wrap:anywhere}
+.out{height:200px;overflow:auto;margin-top:4px}h4{margin:14px 0 0;font-weight:500;color:var(--mute)}
+.pics{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;margin-top:12px}.pics img{width:100%;aspect-ratio:16/10;object-fit:cover;display:block;border-radius:7px;background:var(--card)}
+.files{max-height:150px;overflow:auto;margin-top:10px}.files a{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--line)}.files a:hover{color:var(--ink)}
+.copy{display:flex;gap:8px;align-items:flex-start;margin-top:4px}.copy pre{margin:0;flex:1}
+.login{max-width:340px;margin:16vh auto;padding:16px}.login h1{font-size:34px;font-weight:600;letter-spacing:-.025em}.login .btn{width:100%;margin:12px 0}
+#note{position:fixed;z-index:9;bottom:24px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:7px}
+dialog{width:min(600px,calc(100vw - 32px))}
+@media(max-width:900px){.m .tile{width:48px;height:38px}.m,.q{gap:10px}.q svg{width:34px;height:34px}.q{padding-inline:10px}
+.rm{grid-template-columns:minmax(0,1.5fr) 60px minmax(0,1fr) 80px}.rm>:nth-child(4){display:none}
+.stage{grid-template-columns:minmax(0,220fr) minmax(48px,170fr) minmax(0,310fr)}}
+@media(max-width:640px){
+.top .wrap{gap:14px}.brand span,.live:not(.off) #livet{display:none}.act{flex-wrap:wrap}.act br{display:none}#last{width:100%}.stage h2{white-space:nowrap}.head{height:118px;gap:8px}.head h1{font-size:28px}#art text{font-size:11px}
+.stats{grid-template-columns:1fr 1fr}.act{grid-column:1/-1;text-align:left;display:flex;gap:16px;align-items:center;justify-content:space-between}
+.stage{grid-template-columns:minmax(0,132fr) minmax(48px,66fr) minmax(0,170fr)}
+.q svg{display:none}.q b{font-size:13px;white-space:normal;line-height:1.25}
+.m{gap:0 8px}.m .vit{flex-basis:100%;margin:2px 0 0;font-size:12px}.vits{grid-template-columns:repeat(3,minmax(0,1fr))}.rg{grid-template-columns:minmax(0,1fr) auto}.rg>:nth-child(2){grid-row:2}.rd{grid-template-columns:80px minmax(0,1fr) 60px}.m .tile{width:34px;height:40px}.m .nm .sub,.m .st .sub{display:none}
+.m .nm{flex:1 1 60%}.m .st{position:static;margin:-20px 0 0 42px;text-align:left}.m .nm{padding-bottom:20px}
+.rm{grid-template-columns:minmax(0,1fr) 80px}.rm>:nth-child(2),.rm>:nth-child(3){display:none}
+.rs{grid-template-columns:minmax(0,1fr) auto}.rs .track{grid-column:1/-1;grid-row:2}.rs .sub{grid-row:3}.rs .btn{grid-row:1;grid-column:2}
+.rr{grid-template-columns:minmax(0,1fr) 90px}.rr>:nth-child(2){grid-row:2}.rr .btn{grid-row:1/3;grid-column:2}
+.foot a{margin-left:0}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<form id="login" class="login" hidden><h1>Gridopia</h1><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password"><p class="bad" id="pwe" role="alert"></p><button class="btn main">Sign in</button><p class="mute">It is in data/secrets.json on the computer running the server.</p></form>
+<div id="note" role="alert" hidden></div>
+<div id="app">
+<header class="top"><div class="wrap"><a class="brand" href="#fleet" aria-label="Gridopia home"><svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><path fill="var(--mute)" d="M3 14h8v18H3zM12 4h9v28h-9zM22 18h7v14h-7z"/><path fill="var(--lamp)" d="M14.500 9h4v4h-4z"/></svg><span>Gridopia</span></a><nav id="nav" aria-label="Views"></nav>
+    <div class="ctl"><span class="live" id="live" role="status"><span class="dot"></span><span id="livet">Live</span></span><button class="ico" id="theme" aria-label="Switch light or dark" title="Switch light or dark"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/></svg></button></div></div></header>
+<main class="wrap">
+  <div class="head"><h1 id="title">Fleet</h1><div id="art" aria-hidden="true"></div></div>
+  <section id="v-fleet">
+    <a class="ask" id="ask" href="#approvals" hidden></a>
+    <a class="ask wrong" id="wrong" href="#machines" hidden></a>
+    <div class="stats">
+      <dl><dt>Running jobs</dt><dd id="s-run"></dd></dl><dl><dt>Queued jobs</dt><dd id="s-wait"></dd></dl>
+      <dl><dt>Publishing</dt><dd id="s-pub"></dd></dl><dl><dt>Slots in use</dt><dd id="s-slot"></dd></dl><dl><dt>AI agents working</dt><dd><a href="#machines" id="s-ai"></a></dd></dl>
+      <div class="act"><button class="link" id="add">Add a job +</button><br><a class="link" href="#ai">Ask the AI</a><br><button class="link" id="join">Connect a machine</button><br><button class="link" data-go="door">Connect a project’s AI</button><div class="mute" id="last"></div></div>
+    </div>
+    <div class="bar"><div class="chips" id="filter" role="group" aria-label="Filter machines"></div><div class="seg" id="sort" role="group" aria-label="Sort machines"></div></div>
+    <div class="bar" style="min-height:48px"><div class="key"><span><i></i>Running →</span><span><i class="d"></i>← Publishing</span><span><i class="p"></i>Pinned wait</span></div><a class="link lamp" href="#storage" id="low"></a></div>
+    <div class="stage" id="stage">
+      <div class="col"><h2>Project queues<small id="qn"></small></h2><div class="list" id="qs"></div></div>
+      <div class="col" id="ms"><h2>Machines<small id="mn"></small></h2><div class="list" id="ml"></div></div>
+      <canvas id="cv" aria-hidden="true"></canvas><div id="tip" hidden></div>
+    </div>
+  </section>
+  <section id="v-machines" class="page" hidden></section>
+  <section id="v-activity" class="page" hidden></section>
+  <section id="v-storage" class="page" hidden></section>
+  <section id="v-review" class="page" hidden></section>
+  <section id="v-approvals" class="page" hidden></section>
+  <section id="v-ai" class="page" hidden>
+    <div id="a-off"></div>
+    <form id="a-f"><label for="a-t">What do you want done?</label><textarea id="a-t" rows="3" maxlength="8000" placeholder="Render frames 1 to 240 of this scene tonight, and leave my Mac free"></textarea>
+      <div class="acts"><button class="btn main" id="a-b">Send</button><label class="btn" for="a-i">Attach files</label><input type="file" id="a-i" multiple class="sr"><span class="mute" id="a-n"></span></div><p class="bad" id="a-e" role="alert"></p></form>
+    <div id="a-l"></div><h2>The team</h2><div id="a-r"></div><h2>AIs paid by use</h2><div id="a-k"></div><h2>AIs on your own machines</h2><div id="a-m"></div><h2>What the AI did</h2><div id="a-c"></div>
+  </section>
+
+  <div class="foot"><span class="good"><span class="dot"></span>Server</span><span id="f-free"></span><span id="f-fly"></span><span id="f-ver"></span><a class="link lamp" href="#review" id="f-rev"></a></div>
+</main></div>
+<dialog id="dlg" aria-labelledby="dt"><header><h3 id="dt"></h3><button class="ico" id="dx" aria-label="Close">✕</button></header><p class="mute" id="ds"></p><div id="db"></div><div class="acts" id="da"></div></dialog>
+
+<script>
+{
+/* Colours are [light theme, dark theme], given out in the order machines and projects first appear. */
+const MC=[['#1f73a0','#3f9fd0'],['#6c7517','#97a233'],['#a83a5f','#d4688c'],['#5f4bb0','#8f7bdc'],['#177a57','#3fa882'],['#8b3b97','#bb6cc6']];
+const QC=MC.map((c,i)=>MC[(i+3)%6]);
+const $=i=>document.getElementById(i),root=document.documentElement,mq=matchMedia('(prefers-color-scheme:dark)'),still=matchMedia('(prefers-reduced-motion:reduce)');
+const put=(e,h)=>{if(e._h!==h){e._h=h;e.innerHTML=h}};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
+const dark=()=>root.dataset.theme?root.dataset.theme==='dark':mq.matches;
+const cv=o=>`--c:light-dark(${o.c[0]},${o.c[1]})`,col=o=>o.c[dark()?1:0];
+const plural=(n,w)=>`${n.toLocaleString()} ${w}${n===1?'':'s'}`;
+const bytes=n=>{const u=['B','KB','MB','GB','TB'];let i=0;while(n>=1000&&i<4){n/=1000;i++}return`${i&&n<100?n.toFixed(1):Math.round(n)} ${u[i]}`};
+const span=s=>{s=Math.max(0,Math.round(s));return s<60?`${s}s`:s<3600?`${Math.floor(s/60)}m ${s%60}s`:s<86400?`${Math.floor(s/3600)}h ${Math.floor(s%3600/60)}m`:`${Math.floor(s/86400)}d`};
+
+/* ---------- Server ---------- */
+let S={bad:[],day:{},now:0,ms:[],qs:[],ps:[],speeds:[],jobs:[],asks:[],rev:[],revn:0,log:[],free:0,ver:0,last:null},loaded=false,lost=false;
+async function api(path,body){
+ const r=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+ const d=await r.json().catch(()=>({error:'The server sent something unexpected'}));
+ if(r.status===401&&path!=='/api/login')signin();
+ if(!r.ok)throw Object.assign(Error(d.error),{status:r.status});return d}
+let busy=false;
+async function pull(){
+ if(busy||!$('login').hidden)return;busy=true;
+ try{const d=await api('/api/state');d.ms.forEach(m=>{m.c=MC[(m.pos-1)%MC.length];m.i=m.pos-1;m.off=m.off||m.lost});d.qs.forEach(q=>{q.c=QC[(q.pos-1)%QC.length]});S=d;lost=false;render();loaded=true}
+ catch(e){if(e.status!==401){lost=true;render()}}finally{busy=false}}
+const act=(d,id)=>api('/api/do',{do:d,id}).then(pull,e=>note(e.message));
+let nt;function note(t){$('note').textContent=t;$('note').hidden=false;clearTimeout(nt);nt=setTimeout(()=>$('note').hidden=true,5000)}
+function signin(){$('login').hidden=false;$('app').hidden=true;if($('dlg').open)$('dlg').close();$('pw').focus()}
+$('login').addEventListener('submit',e=>{e.preventDefault();$('pwe').textContent='';api('/api/login',{password:$('pw').value.trim()}).then(()=>{$('pw').value='';$('login').hidden=true;$('app').hidden=false;pull()},e=>{$('pwe').textContent=e.message})});
+
+const M=id=>S.ms.find(m=>m.id===id),Q=id=>S.qs.find(q=>q.id===id);
+const on=(m,st)=>S.jobs.filter(j=>j.m===m.id&&j.state===st);
+const used=m=>on(m,'run').reduce((a,j)=>a+j.slots,0);
+const kind=m=>m.takes.find(k=>k!=='CPU')||'CPU';
+
+/* ---------- Drawing pieces ---------- */
+// Buildings, on a 100 by 100 plot. r: blocks as [x, y, width, height]. p: extra shapes. m: where the mast light sits.
+const BUILD=[
+ {r:[[16,42,18,58],[30,14,40,86],[66,54,18,46]],p:'M49 14V2h2v12z',m:[50,2]},
+ {r:[[6,64,88,36],[54,42,26,24]],p:'M66 42V8h2v34zM56 18h22v2H56zM60 28h14v2H60z',m:[67,8]},
+ {r:[[4,54,60,46],[70,16,10,84],[84,30,10,70]],p:'M4 54V42l20 12V42l20 12V42l20 12z',m:[75,16]},
+ {r:[[12,16,30,84],[58,24,30,76],[42,44,16,12]],p:'M26 16V6h2v10z',m:[27,6]},
+ {r:[[6,74,88,26],[20,50,60,24],[34,26,32,24]],p:'M49 26V14h2v12z',m:[50,14]},
+ {r:[[8,30,26,70],[66,30,26,70],[8,12,84,20]],p:'M80 12V2h2v10z',m:[81,2]},
+ {r:[[20,34,60,66]],p:'M20 34a30 20 0 0 1 60 0zM49 16V6h2v10z',m:[50,6]},
+ {r:[[10,46,20,54],[34,10,20,90],[58,32,30,68]],p:'M43 10V0h2v10z',m:[44,0]}];
+const seq=(n,f)=>Array.from({length:n},(_,i)=>f(i)).join('');
+const shape=b=>b.r.map(([x,y,w,h])=>`M${x} ${y}h${w}v${h}h${-w}z`).join('')+b.p;
+const TEX=[()=>seq(9,k=>`M0 ${k*5}h62`),()=>seq(16,k=>`M${k*7-40} 42l42-42`),()=>seq(12,k=>`M0 ${k*5}l31 -14l31 14`),()=>seq(16,k=>`M${k*8-42} 42l42-42M${k*8-42} 0l42 42`),
+ ()=>seq(9,k=>`M0 ${k*7-8}q16 10 31 0t31 0`),()=>seq(20,k=>`M31 21L${31+60*Math.cos(k*Math.PI/10)} ${21+60*Math.sin(k*Math.PI/10)}`),()=>seq(6,k=>`M31 ${21-9-k*6}l${11+k*7} ${6+k*3}v${6+k*6}l${-11-k*7} ${6+k*3}l${-11-k*7} ${-6-k*3}v${-6-k*6}z`),()=>seq(13,k=>`M${k*5+1} 0v42`)];
+const tile=m=>`<svg class="tile" viewBox="0 0 62 42" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><path d="${TEX[m.i%8]()}" fill="none" stroke="currentColor" opacity=".3" stroke-width=".8"/><path transform="translate(17 7) scale(.28)" d="${shape(BUILD[m.i%8])}" fill="currentColor"/></svg>`;
+const ring=i=>`<svg viewBox="-20 -20 40 40" fill="none" stroke="currentColor" stroke-width=".55" aria-hidden="true">${seq(14,k=>`<ellipse rx="${17.5-i%3*.8}" ry="${10.5+i%2*1.8}" transform="rotate(${k*180/14})"/>`)}</svg>`;
+
+const ICON={fleet:'M3 21V10h6v11M9 21V3h7v18M16 21v-9h5v9',machines:'M3 5h18v11H3zM8 20h8M12 16v4',activity:'M2 12h5l3-8 4 16 3-8h5',storage:'M4 6c0-4 16-4 16 0v12c0 4-16 4-16 0zM4 6c0 4 16 4 16 0M4 12c0 4 16 4 16 0',review:'M4 12l5 5L20 6',ai:'M4 5h16v11H11l-5 4v-4H4zM8.500 10.500h7',approvals:'M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6zM12 8v5M12 16v.5'};
+const VIEWS={fleet:'Fleet',ai:'Ask AI',approvals:'Approvals',machines:'Machines',activity:'Activity',storage:'Storage',review:'Review'};
+
+$('nav').innerHTML=Object.keys(VIEWS).map(k=>`<a href="#${k}" data-v="${k}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="${ICON[k]}"/></svg>${VIEWS[k]}<i class="n" id="n-${k}" hidden></i></a>`).join('');
+
+
+
+function status(m){
+ const r=used(m);
+ if(m.off)return['offline','Offline'];if(m.res)return['reserved',r?`Reserved, ${r} running`:'Reserved'];
+ if(r)return['busy',`${r} / ${m.slots} busy`];if(on(m,'pub').length)return['busy','Publishing'];
+ return['ready','Ready'];
+}
+const low=m=>m.disk[0]/m.disk[1]>.85;
+const tagc=k=>k==='ready'?'--c:var(--ink)':k==='reserved'?'--c:var(--lamp)':k==='offline'?'--c:var(--mute)':'';
+const tag=m=>{const[k,t]=status(m);return`<span class="tag" style="${tagc(k)}"><span class="dot"></span>${t}</span>`};
+const st=m=>tag(m)+(m.lost?'<span class="sub">No signal</span>':'');
+// Live figures: short name, long name, value, and how full it is where that means something. Older reporters send fewer of them.
+const vitals=m=>{const f=m.facts||{},r=n=>Math.round(n),d=m.disk[1]-m.disk[0];return[f.cpu!=null&&['CPU','Processor',r(f.cpu)+'%',f.cpu],f.ram&&['RAM','Memory in use',r(100-f.ram[0]/f.ram[1]*100)+'%',100-f.ram[0]/f.ram[1]*100],f.gpu_use!=null&&['GPU','Graphics',r(f.gpu_use)+'%',f.gpu_use],f.temp&&[f.chip==='GPU'?'GPU temp':'Temp',f.chip==='GPU'?'Graphics temperature':f.chip==='Chip'?'Chip temperature':'Processor temperature',f.temp.toFixed(0)+'°C',null],['Free','Free disk space',bytes(d),null]].filter(Boolean)};
+const DOES={working:'Working',waiting:'Waiting for you',error:'Stopped'};
+const agents=()=>S.ms.flatMap(m=>(m.agents||[]).map(a=>({...a,m:m.id,id:m.id+a.id}))).sort((a,b)=>['error','working','waiting'].indexOf(a.state)-['error','working','waiting'].indexOf(b.state)||b.at-a.at);
+const agentRow=a=>[`<b>${esc(a.title||a.folder||a.kind)}</b><span class="sub">${a.kind}${a.folder?', in '+esc(a.folder):''}</span>`,`<span class="mute">on ${esc(a.m)}</span>`,`<span class="${a.state==='error'?'bad':''}">${DOES[a.state]}</span><span class="sub">${a.state==='error'?esc(a.why):`${span(Math.max(0,S.now-a.at))} ago`}</span>`];
+const doing=j=>j.state==='wait'?esc(j.why||'waiting'):`${j.state==='pub'?'publishing':'running'} on ${esc(j.m)}, ${j.p==null?span(S.now-j.started):Math.round(j.p*100)+'%'}`;
+
+/* ---------- Render ---------- */
+let filter='all',sort='fleet',view='fleet',hot=null;
+const FILT={all:'All',busy:'Busy',ready:'Ready',reserved:'Reserved',offline:'Offline'},SORT={fleet:'Added',name:'Name',busy:'Busy first'};
+let qEl={},mEl={};
+function mk(cls,o,html){const b=document.createElement('button');b.className=cls;b.style.cssText=cv(o);b.dataset[cls]=o.id;b.innerHTML=html;return b}
+function sync(){
+ for(const q of S.qs)qEl[q.id]??=mk('q',q,ring(q.i||0)+`<div><b>${esc(q.id)}</b><span class="sub"></span><span class="track"><i></i></span></div>`);
+ for(const m of S.ms)mEl[m.id]??=mk('m',m,tile(m)+`<span class="nm"><b>${esc(m.id)}</b><span class="sub"></span></span><span class="st"></span><span class="vit"></span>`);
+ const k=S.qs.map(q=>q.id).join('|');if($('qs')._k!==k){$('qs')._k=k;$('qs').replaceChildren(...S.qs.map(q=>qEl[q.id]));if(!S.qs.length)$('qs').innerHTML='<div class="none"><b>No jobs yet</b><p>Each project gets a queue here once you add its first job.</p><button class="btn" data-go="add">Add a job</button></div>'}
+ $('qs').classList.toggle('few',S.qs.length<4);
+ drawCity();
+}
+// The skyline: one tower per machine, windows lit by how hard it is working.
+function drawCity(){
+ const e=$('art'),W=e.clientWidth,H=e.clientHeight;if(!W)return;
+ const ms=S.ms.slice(0,8),k=[W,H,...ms.map(m=>m.id)].join('|');
+ if(e._k!==k){e._k=k;let sd=7;const rnd=(a,b)=>{sd=sd*16807%2147483647;return a+(b-a)*(sd/2147483647)},G=H-26;
+  let far='';for(let x=0;x<W;){const w=rnd(18,46),h=rnd(.12,.6)*G;far+=`M${x|0} ${G}v${-h|0}h${w|0}v${h|0}z`;x+=w+rnd(-4,12)}
+  const slot=Math.min(160,W*.94/(ms.length||1)),z=Math.min(slot*.86,G-12),x1=W-slot*ms.length;
+  e.innerHTML=`<svg viewBox="0 0 ${W} ${H}"><defs><linearGradient id="glow" x1="0" y1="0" x2="0" y2="1"><stop offset=".25" stop-color="#ff9a3d" stop-opacity="0"/><stop offset="1" stop-color="#ff9a3d" stop-opacity=".16"/></linearGradient><linearGradient id="wall" x1="0" y1="0" x2="1" y2="0"><stop style="stop-color:var(--wall)"/><stop offset="1" style="stop-color:var(--wall2)"/></linearGradient></defs>
+  <path d="M0 0h${W}v${G}H0z" fill="url(#glow)"/><path d="${far}" fill="var(--far)"/><path d="M0 ${G}h${W}" stroke="var(--line)"/>
+  ${ms.map((m,i)=>{const b=BUILD[m.i%8],cx=x1+slot*(i+.5),max=Math.floor(slot/7);let n=0;
+   return`<g class="tw"><g transform="translate(${cx-z/2} ${G-z}) scale(${z/100})"><path d="${b.p}" fill="var(--wall)"/>${b.r.map(([x,y,w,h])=>{const c=Math.max(1,Math.floor((w-3)/7)),v=Math.floor((h-4)/8.5),gx=(w-c*7)/2+1.6;return`<path d="M${x} ${y}h${w}v${h}h${-w}z" fill="url(#wall)"/>`+seq(c*v,q=>{n++;const t=(n*61+m.i*17)%97;return`<rect class="w${t%4?'':' p'}" data-t="${t}" x="${x+gx+q%c*7}" y="${y+4+Math.floor(q/c)*8.5}" width="3.800" height="4.600" rx=".5"/>`})}).join('')}<circle class="mast" cx="${b.m[0]}" cy="${b.m[1]}" r="2.200"/></g>
+   <text x="${cx}" y="${H-8}" text-anchor="middle">${esc(m.id.length>max?m.id.slice(0,Math.max(3,max-1))+'…':m.id)}</text></g>`}).join('')}</svg>`}
+ [...e.querySelectorAll('.tw')].forEach((g,i)=>{const m=ms[i],f=m.off?0:used(m)?35+m.util*.6:on(m,'pub').length?20:4;g.classList.toggle('gone',m.off);g.classList.toggle('up',!m.off);
+  if(g._f!==(f|0)){g._f=f|0;for(const w of g.querySelectorAll('.w'))w.classList.toggle('on',+w.dataset.t<f)}});
+}
+function render(){
+ sync();
+ const by=s=>S.jobs.filter(j=>j.state===s),lows=S.ms.filter(low).length;
+ put($('s-run'),''+by('run').length);put($('s-wait'),''+by('wait').length);put($('s-pub'),''+by('pub').length);
+ put($('s-slot'),`${S.ms.reduce((a,m)=>a+used(m),0)} / ${S.ms.filter(m=>!m.off).reduce((a,m)=>a+m.slots,0)}`);
+ {const g=agents();put($('s-ai'),`${g.filter(a=>a.state==='working').length}`);$('s-ai').title=`${plural(g.length,'agent')} open`}
+ $('wrong').hidden=!S.bad.length;put($('wrong'),`<span>${S.bad.slice(0,3).map(esc).join('<br>')}${S.bad.length>3?`<br>and ${S.bad.length-3} more`:''}</span><span>Open ›</span>`);
+ put($('last'),S.last?`Last start ${span(S.now-S.last)} ago`:'Nothing started yet');
+ put($('low'),!S.ms.length?'':lows?`${lows} low on disk ›`:'Disks healthy ›');
+ put($('qn'),''+S.qs.length);put($('livet'),lost?'Server not answering':'Live');$('live').className=lost?'live off':'live';
+
+ const cnt=k=>k==='all'?S.ms.length:S.ms.filter(m=>status(m)[0]===k).length;
+ put($('filter'),Object.keys(FILT).map(k=>`<button data-f="${k}" aria-pressed="${k===filter}">${FILT[k]}<small>${cnt(k)}</small></button>`).join(''));
+ put($('sort'),Object.keys(SORT).map(k=>`<button data-s="${k}" aria-pressed="${k===sort}">${SORT[k]}</button>`).join(''));
+
+ for(const q of S.qs){
+  const e=qEl[q.id],js=S.jobs.filter(j=>j.q===q.id),r=js.filter(j=>j.state==='run'),p=js.filter(j=>j.state==='pub').length,w=js.filter(j=>j.state==='wait').length;
+  const t=[r.length&&`${r.length} running`,p&&`${p} publishing`,w&&`${w} waiting`,q.paused&&'paused'].filter(Boolean).join(' · ');
+  put(e.querySelector('.sub'),t||'Idle');e.classList.toggle('run',r.length>0);
+  const tr=e.querySelector('.track');tr.hidden=!r.length&&!q.paused;tr.firstChild.style.width=(r.length?r.reduce((a,j)=>a+(j.p||0),0)/r.length*100:0)+'%';
+ }
+ const list=S.ms.filter(m=>filter==='all'||status(m)[0]===filter);
+ if(sort==='name')list.sort((a,b)=>a.id.localeCompare(b.id));
+ if(sort==='busy')list.sort((a,b)=>used(b)/b.slots-used(a)/a.slots);
+ const key=list.map(m=>m.id).join('|')+(list.length?'':filter+S.ms.length);
+ if($('ml')._k!==key){$('ml')._k=key;$('ml').replaceChildren(...list.map(m=>mEl[m.id]));$('ml').classList.toggle('few',list.length<5);
+  if(!list.length)$('ml').innerHTML=S.ms.length?`<p class="mute">No ${filter} machines right now.</p>`:'<div class="none"><b>No machines yet</b><p>Start the reporter on a computer and it appears here.</p><button class="btn main" data-go="join">Connect a machine</button></div>'}
+ put($('mn'),''+list.length);
+ for(const m of S.ms){const e=mEl[m.id],qs=[...new Set(S.jobs.filter(j=>j.m===m.id||j.pin===m.id&&j.state==='wait').map(j=>j.q))];
+  put(e.querySelector('.nm .sub'),`${esc(qs.join(', '))||plural(m.slots,'slot')} · ${kind(m)}`);put(e.querySelector('.st'),st(m));put(e.querySelector('.vit'),m.lost?'':vitals(m).map(([n,,v])=>`<span style="white-space:nowrap">${n} ${v}</span>`).join(' · '))}
+
+ const fly=by('pub').reduce((a,j)=>a+Math.max(0,j.size-j.sent),0);
+ put($('f-free'),`${bytes(S.free)} free`);put($('f-fly'),`${bytes(fly)} in flight`);put($('f-ver'),`${plural(S.ver,'file')} verified`);put($('f-rev'),`${S.revn} to review ›`);
+ const nb=(k,n)=>{$('n-'+k).hidden=!n;put($('n-'+k),n>99?'99+':String(n))};nb('approvals',S.asks.length);
+ $('ask').hidden=!S.asks.length;put($('ask'),`<span>${S.asks.length===1?'A job needs':`${S.asks.length} jobs need`} your yes</span><span>Open ›</span>`);
+ if(view!=='fleet')PAGE[view]();
+ if($('dlg').open&&dlg&&dlg()===false)$('dlg').close();
+ measure();
+}
+const spark=h=>`<svg class="spark" viewBox="0 0 59 100" preserveAspectRatio="none" role="img" aria-label="Load over the last two minutes"><path d="M0 100L${h.map((v,i)=>`${i} ${98-v*.94}`).join('L')}L59 100z" fill="currentColor" opacity=".16"/><path d="M${h.map((v,i)=>`${i} ${98-v*.94}`).join('L')}" fill="none" stroke="currentColor" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>`;
+// Rows and buttons stay in place; only the cells that changed are rewritten.
+function rows(host,items,cls,make){
+ host._r??=new Map();const seen=new Set(),order=[];
+ for(const it of items){let e=host._r.get(it.id);if(!e){e=document.createElement('div');e.className='row '+cls;host._r.set(it.id,e)}
+  make(it).forEach((h,i)=>{if(!e.children[i])e.append(document.createElement('div'));put(e.children[i],h)});if(it.c)e.style.cssText=cv(it);seen.add(it.id);order.push(e)}
+ for(const[k]of host._r)if(!seen.has(k))host._r.delete(k);
+ const k=[...seen].join('|');if(host._k!==k){host._k=k;host.replaceChildren(...order)}
+}
+for(const v of['machines','storage','activity','review'])$('v-'+v).innerHTML='<div class="lede"></div><div></div>'+(v==='storage'?'<h2></h2><div class="lede"></div><div></div>':v==='machines'?'<h2></h2><p class="mute"></p><div></div><h2></h2><p class="mute"></p><div></div>':'');
+$('v-approvals').innerHTML='<div class="lede"></div><div></div><h2>Phone alerts</h2><div></div><h2 hidden>Always allowed</h2><div></div>';
+let AI=null,aiAt=0;
+const STATE={wait:'waiting',run:'running',pub:'sending back',done:'done',failed:'failed',cancelled:'cancelled',ask:'needs your yes'};
+async function setAi(b){try{AI=await api('/api/ai',b);aiAt=Date.now();PAGE.ai()}catch(e){note(e.message);aiAt=0;$('a-r')._h=$('a-k')._h=null}}
+$('v-ai').addEventListener('change',e=>{const t=e.target;if(t.dataset.role){const k=t.value.indexOf(' ');setAi({role:t.dataset.role,via:t.value.slice(0,k),model:t.value.slice(k+1)})}else if('limit'in t.dataset)setAi({limit:+t.value});else if('budget'in t.dataset)setAi({budget:+t.value});else if(t.id==='a-i')$('a-n').textContent=[...t.files].map(f=>f.name).join(', ')});
+$('a-t').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey))$('a-f').requestSubmit()});
+$('a-f').addEventListener('submit',async e=>{e.preventDefault();const b=$('a-b');$('a-e').textContent='';b.disabled=true;
+ try{const files=await upload($('a-i').files,b);await api('/api/ask',{text:$('a-t').value,files,tz:new Date().getTimezoneOffset()});$('a-f').reset();$('a-n').textContent='';aiAt=0;PAGE.ai()}catch(x){$('a-e').textContent=x.message}
+ b.disabled=false;b.textContent='Send'});
+async function upload(list,b){const files=[];for(const f of list){b.textContent=`Uploading ${f.name}`;const r=await fetch('/api/input',{method:'PUT',body:f}),d=await r.json();if(!r.ok)throw Error(d.error);files.push({name:f.name,sha:d.sha})}return files}
+// A job can carry a label, for the part of the project it belongs to.
+const epi=(j,p)=>`${p?esc(p)+(j.label?' · ':' '):''}${j.label?esc(j.label)+' ':''}`;
+const WHO={you:'from you',careful:'from you, marked careful',ai:'from the AI',project:'from its own AI'};
+const why=t=>{const l=JSON.parse(t||'[]');return l.length?'It '+esc(l.join('. It '))+'.':''};
+let R=null,rulesAt=0,mine=null;
+const canAlert=()=>isSecureContext&&'serviceWorker'in navigator&&'PushManager'in window&&R.ready;
+function alertText(){
+ const have='You get an alert when a job needs your yes, when one fails, and when a project that ran over a minute finishes.';
+ if(!R.ready)return'The server needs the Python package "cryptography" before it can send alerts.';
+ if(R.devices.some(d=>d.id===mine))return have;
+ if(canAlert())return have+' This device has them off.';
+ const safe=S.https?`<b>${esc(S.https)}</b>`:'';
+ if(!isSecureContext)return safe?`To get alerts on a device, open <a class="link lamp" href="${esc(S.https)}/#approvals">${esc(S.https)}</a> on it and come back to this page.`:'Alerts need a secure address. The README explains how to set one up.';
+ return/iPhone|iPad/.test(navigator.userAgent)?'On an iPhone, tap Share, then Add to Home Screen. Open Gridopia from there and turn alerts on here.':'This browser can’t show alerts.'}
+async function alertsOn(b){
+ b.disabled=true;
+ try{if(await Notification.requestPermission()!=='granted')throw Error('Alerts are blocked for Gridopia in this device’s settings');
+  await navigator.serviceWorker.register('/sw.js');const w=await navigator.serviceWorker.ready,k=R.key.replace(/-/g,'+').replace(/_/g,'/');
+  const s=await w.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:Uint8Array.from(atob(k),c=>c.charCodeAt(0))}),u=navigator.userAgent;
+  mine=(await api('/api/device',{...s.toJSON(),name:(/iPhone|iPad|Android/.exec(u)||[/Mac/.test(u)?'Mac':/Windows/.test(u)?'Windows PC':'Linux'])[0]})).id;rulesAt=0;PAGE.approvals();act('test-alert','')}
+ catch(e){note(e.message);b.disabled=false}}
+if(isSecureContext&&'serviceWorker'in navigator&&'PushManager'in window)navigator.serviceWorker.getRegistration().then(w=>w?.pushManager.getSubscription()).then(s=>{if(s)mine=s.endpoint.slice(-24)},()=>{});
+const part=v=>$('v-'+v).children;
+const PAGE={
+ machines(){const[l,b,h,t,g,h2,t2,d]=part('machines'),as=agents(),tot=S.ms.reduce((a,m)=>a+(S.day[m.id]||0),0);
+  put(h,`AI agents<small>${as.length}</small>`);put(t,as.length?'Claude Code, Codex and Antigravity sessions active in the last two hours.':'No Claude Code, Codex or Antigravity session has been active in the last two hours.');rows(g,as,'rg',agentRow);
+  put(h2,`Last 24 hours<small>${plural(tot,'job')} finished</small>`);put(t2,tot?'How the work was split.':'Nothing has finished yet.');rows(d,tot?S.ms:[],'rd',m=>{const n=S.day[m.id]||0;return[`<b>${esc(m.id)}</b>`,`<span class="track"><i style="width:${n/tot*100}%"></i></span>`,`${n} <span class="mute">(${Math.round(n/tot*100)}%)</span>`]});
+  put(l,`<span>${S.ms.length?'Load over the last two minutes':'No machines connected yet.'}</span><button class="btn" data-go="join">Connect a machine</button>`);rows(b,S.ms,'rm',m=>[`<b>${esc(m.id)}</b><span class="sub">${tag(m)}</span>`,esc(m.takes.join(', ')),spark(m.hist),`<span class="mute">${used(m)} of ${plural(m.slots,'slot')}, ${Math.round(m.util)}%</span>`,`<button class="btn" data-m="${esc(m.id)}">Manage</button>`,m.lost?'':`<div class="vits">${vitals(m).map(([,n,v,p])=>`<span>${n}<b>${v}</b>${p==null?'':`<span class="track"><i style="width:${p}%"></i></span>`}</span>`).join('')}</div>`])},
+ storage(){const[l,b]=part('storage');const n=S.ms.filter(low).length;put(l,n?`${plural(n,'machine')} over 85% full. Leftovers are the folders of failed jobs, kept so you can look into them.`:'Leftovers are the folders of failed jobs, kept so you can look into them.');
+  rows(b,S.ms,'rs',m=>[`<b>${esc(m.id)}</b>`,`<span class="track" style="${low(m)?'--c:var(--lamp)':'--c:var(--ink)'}"><i style="width:${(m.disk[0]/m.disk[1]*100).toFixed(1)}%"></i></span>`,`<span class="sub">${bytes(m.disk[1]-m.disk[0])} of ${bytes(m.disk[1])} free${low(m)?', low':''}</span>`,m.scratch?`<button class="btn" data-do="clear" data-id="${esc(m.id)}" ${m.lost?'disabled':''}>Delete ${bytes(m.scratch)}</button>`:'<span class="sub">No leftovers</span>']);
+  const[,,h,l2,b2]=part('storage'),all=S.ps.reduce((a,p)=>a+p.size,0);put(h,`Projects <small>${S.ps.length}</small>`);put(l2,S.ps.length?`${bytes(all)} of results kept on the server. Remove a project when you no longer need it.`:'No projects yet.');
+  rows(b2,S.ps,'rs',p=>[`<b>${esc(p.id)}</b>`,`<span class="track" style="--c:var(--ink)"><i style="width:${all?(p.size/all*100).toFixed(1):0}%"></i></span>`,`<span class="sub">${bytes(p.size)}, ${plural(p.jobs,'job')}, last used ${new Date(p.used*1000).toLocaleDateString([],{day:'numeric',month:'short'})}</span>`,`<button class="btn" data-drop="${esc(p.id)}">Remove</button>`])},
+ activity(){const[l,b]=part('activity');put(l,'Newest first.');put(b,S.log.map(e=>`<div class="row ra"><span class="mute">${new Date(e.at*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false})}</span><span>${esc(e.t)}</span></div>`).join(''))},
+ ai(){
+  if(Date.now()-aiAt>1800){aiAt=Date.now();api('/api/ai').then(d=>{AI=d;if(view==='ai')PAGE.ai()},()=>{})}
+  if(!AI)return;
+  put($('a-off'),AI.paused?`<div class="ask"><span>The AI is off: ${esc(AI.paused)}</span><button class="link" data-go="ai-on">Turn on</button></div>`:'');
+  rows($('a-l'),AI.requests.map(q=>({...q,id:'q'+q.id})),'rq',q=>[`<p class="said">${esc(q.text)}</p><p class="${q.state==='failed'?'bad':''}">${q.state==='thinking'?'<span class="mute">Working out what to do…</span>':esc(q.reply).replace(/\n/g,'<br>')}</p>`+(q.jobs.length?`<div class="chips">${q.jobs.map(j=>`<button data-job="${j.id}">${epi(j,j.project)}${j.id}<span class="mute">${STATE[j.state]||esc(j.state)}${j.machine&&j.state==='run'?' on '+esc(j.machine):''}</span></button>`).join('')}</div>`:'')+`<p class="mute">${span(S.now-q.at)} ago</p>`]);
+  const own=v=>v==='local'?3:v==='openrouter'?2:v==='anthropic'?1:0,GROUP=['Your plans','Your Anthropic key, paid by use','Your OpenRouter key, dollars per million tokens in / out','On your own machines, free'];
+  put($('a-r'),AI.roles.map(([k,what,via,model])=>{const all=(AI.models.some(m=>m[0]===via&&m[1]===model)?AI.models:[[via,model,model.replace('@',' on ')+' (not available now)'],...AI.models]).filter(m=>k!=='orchestrator'||m[0]!=='agy'),t=AI.trials[k],mine=t&&(t.ok==='busy'||t.model===model);
+   return`<div class="row rp"><b>${k[0].toUpperCase()+k.slice(1)}<br><span class="mute">${esc(what)}</span></b><div class="pick"><select data-role="${k}" aria-label="AI for the ${k}">${GROUP.map((g,i)=>[g,all.filter(m=>own(m[0])===i)]).filter(g=>g[1].length).map(([g,l])=>`<optgroup label="${g}">${l.map(m=>`<option value="${esc(m[0]+' '+m[1])}"${m[0]===via&&m[1]===model?' selected':''}>${esc(m[2])}</option>`).join('')}</optgroup>`).join('')}</select><button class="btn" data-go="try" data-id="${k}" ${t?.ok==='busy'?'disabled':''}>${t?.ok==='busy'?'Trying…':'Test'}</button></div>${mine&&t.ok!=='busy'?`<p class="${t.ok==='yes'?'mute':'bad'}">${esc(t.text)}${/[.!?]$/.test(t.text)?'':'.'} It took ${Math.round(t.secs)} s.</p>`:''}</div>`}).join('')
+   +`<div class="row rp"><b>Daily limit<br><span class="mute">Requests in any 24 hours, all three together. Your own models don’t count</span></b><select data-limit aria-label="Daily limit">${[...new Set([10,20,40,80,150,300,AI.limit])].sort((a,b)=>a-b).map(n=>`<option${n===AI.limit?' selected':''}>${n}</option>`).join('')}</select></div><div class="lede"><span>${AI.used} of ${AI.limit} used. “Test” asks one made-up question and runs nothing.</span>${AI.paused?'':'<button class="btn" data-go="ai-off">Turn the AI off</button>'}</div>`);
+  put($('a-k'),[['anthropic','Anthropic','Claude, without using your plan'],['openrouter','OpenRouter','Gemini, GPT, Claude and many others with one key']].map(([v,n,w])=>`<div class="row rp"><b>${n}<br><span class="mute">${AI.keys[v]?`Key ending in ${esc(AI.keys[v])}`:w}</span></b><div class="pick">${v==='openrouter'&&AI.keys[v]?'<button class="btn" data-go="ai-extra">Add a model</button>':''}<button class="btn" data-go="ai-key" data-id="${v}">${AI.keys[v]?'Change':'Add key'}</button></div></div>`).join('')
+   +`<div class="row rp"><b>Monthly limit<br><span class="mute">$${AI.spent.toFixed(2)} used this month</span></b><select data-budget aria-label="Monthly limit">${[...new Set([0,5,10,20,50,100,AI.budget])].sort((a,b)=>a-b).map(n=>`<option value="${n}"${n===AI.budget?' selected':''}>${n?'$'+n:'Spend nothing'}</option>`).join('')}</select></div>`);
+  const loc=AI.models.filter(m=>m[0]==='local');put($('a-m'),loc.length?`<p>${loc.map(m=>esc(m[2])).join('<br>')}</p><p class="mute">Pick one above, then press Test to see if it is good enough.</p>`:'<p class="mute">None yet. Install Ollama from ollama.com on a machine with enough memory and download a model in it. It then shows up above by itself within a minute.</p>');
+  put($('a-c'),AI.calls.length?AI.calls.map(c=>`<div class="row rc"><span>${c.role[0].toUpperCase()+c.role.slice(1)} <span class="mute">${esc(c.model.replace('@',' on '))}</span>${c.note?`<br><span class="bad">${esc(c.note)}</span>`:''}</span><span class="mute">${c.secs==null?'asking now':`${c.secs.toFixed(0)} s, ${c.tokens.toLocaleString()} tokens${c.cost?`, $${c.cost.toFixed(c.cost<.1?3:2)}`:''}`}</span></div>`).join(''):'<p class="mute">Nothing yet.</p>')},
+ approvals(){const[l,b,,al,h,ok]=part('approvals');
+  put(l,S.asks.length?`${plural(S.asks.length,'job')} waiting for you. Everything else carries on.`:'Nothing needs your yes. Risky jobs from an AI, or ones you marked careful, wait here.');
+  rows(b,S.asks,'rq',a=>[`<b>${epi(a,a.q)}</b> <span class="mute">job ${a.id}, ${WHO[a.source]||esc(a.source)}, ${span(S.now-a.created)} ago</span><p>${why(a.ask)}</p><pre class="cmd">${esc(a.cmd)}</pre><div class="acts"><button class="btn main" data-do="allow" data-id="${a.id}">Allow once</button><button class="btn" data-do="always" data-id="${a.id}">Always allow this</button><button class="btn" data-do="refuse" data-id="${a.id}">Refuse</button><button class="btn" data-job="${a.id}">Details</button></div>`]);
+  if(Date.now()-rulesAt>4000){rulesAt=Date.now();api('/api/rules').then(d=>{R=d;if(view==='approvals')PAGE.approvals()},()=>{})}
+  if(!R)return;
+  put(al,`<div class="lede"><span>${alertText()}</span>${canAlert()&&!R.devices.some(d=>d.id===mine)?'<button class="btn main" data-go="alerts">Turn on here</button>':R.devices.length?'<button class="btn" data-do="test-alert" data-id="">Send a test</button>':''}</div>`+R.devices.map(d=>`<div class="row rr"><b>${esc(d.name)}${d.id===mine?' <span class="mute">this device</span>':''}</b><span class="mute">since ${new Date(d.at*1000).toLocaleDateString([],{day:'numeric',month:'short'})}</span><button class="btn" data-do="forget-device" data-id="${esc(d.id)}">Remove</button></div>`).join('')+(R.trouble?`<p class="bad">The last alert did not go out: ${esc(R.trouble)}</p>`:''));
+  h.hidden=!R.allowed.length;put(ok,R.allowed.map(a=>`<div class="row rr"><b>${esc(a.project)}</b><code>${esc(a.cmd)}</code><button class="btn" data-do="stop-allowing" data-id="${esc(a.id)}">Remove</button></div>`).join(''))},
+ review(){const[l,b]=part('review'),bad=S.rev.filter(r=>r.state==='failed').length,ok=S.revn-bad;put(l,`<span>${S.revn?[ok&&plural(ok,'finished job')+' to approve',bad&&`${bad} failed`].filter(Boolean).join(', '):'Nothing to review. Finished and failed jobs land here.'}</span>${ok?'<button class="btn" data-do="approve-all">Approve all</button>':''}`);
+  rows(b,S.rev,'rr',r=>[`<b>${epi(r,r.q)}</b> <span class="mute">job ${r.id}</span>`,r.state==='failed'?`<span class="bad">Failed on ${esc(r.m)}: ${esc(r.why)}</span>`:`<span class="mute">${plural(r.frames,'file')}, ${bytes(r.size)}, from ${esc(r.m)}</span>`,`<button class="btn" data-job="${r.id}">Open</button>`])}
+};
+
+/* ---------- Woven lines ---------- */
+const canvas=$('cv'),x=canvas.getContext('2d'),flows=new Map();let W=0,H=0,A={q:{},m:{}};
+function measure(){
+ if(view!=='fleet')return;
+ const s=$('stage').getBoundingClientRect(),d=Math.min(2,devicePixelRatio||1);
+ if(W!==s.width||H!==s.height||canvas.width!==Math.round(s.width*d)){W=s.width;H=s.height;canvas.width=Math.round(W*d);canvas.height=Math.round(H*d)}
+ x.setTransform(d,0,0,d,0,0);A={q:{},m:{}};
+ for(const q of S.qs){const r=qEl[q.id].getBoundingClientRect();A.q[q.id]=[r.right-s.left,r.top-s.top+r.height/2]}
+ for(const m of S.ms)if(mEl[m.id].isConnected){const r=mEl[m.id].querySelector('.tile').getBoundingClientRect();A.m[m.id]=[r.left-s.left,r.top-s.top+r.height/2]}
+ const now=new Map();
+ for(const j of S.jobs){const m=j.m||j.pin;if(!m||!M(m)||!Q(j.q))continue;const kind=j.state==='wait'?'pin':j.state,k=j.q+'|'+m+'|'+kind;now.set(k,(now.get(k)||0)+1)}
+ for(const[k,n]of now){let f=flows.get(k);if(!f){const[q,m,kind]=k.split('|');f={q,m,kind,g:loaded?0:1,a:1,ph:Math.random()*6};flows.set(k,f)}f.n=n;f.end=false}
+ for(const[k,f]of flows)if(!now.has(k))f.end=true;
+ if(still.matches)draw(0,1);
+}
+// Point at t on the path, pushed sideways by off.
+function pt(p,q,t,off){const s=t*t*(3-2*t),dx=q[0]-p[0],dy=(q[1]-p[1])*6*t*(1-t),L=Math.hypot(dx,dy)||1;return[p[0]+dx*t-dy/L*off,p[1]+(q[1]-p[1])*s+dx/L*off]}
+function strand(p,q,amp,g){x.beginPath();for(let i=0,n=44;i<=n;i++){const t=i/n*g,[a,b]=pt(p,q,t,amp*Math.sin(2*Math.PI*t));i?x.lineTo(a,b):x.moveTo(a,b)}x.stroke()}
+const lit=f=>!hot||hot===f||hot==='q'+f.q||hot==='m'+f.m;
+function draw(time,dt){
+ x.clearRect(0,0,W,H);const dk=dark(),k=Math.max(.45,Math.min(1,W/1050));
+ for(const[key,f]of flows){
+  f.g=Math.min(1,f.g+dt/1.1);if(f.end&&(f.a-=dt/.7)<=0){flows.delete(key);continue}if(!f.end)f.a=1;
+  f.l=(f.l??1)+((lit(f)?1:.13)-(f.l??1))*Math.min(1,dt*9);
+  const p=A.q[f.q],q=A.m[f.m],fm=M(f.m);if(!p||!q||!fm)continue;
+  const g=1-(1-f.g)**3,al=f.a*f.l;x.strokeStyle=x.fillStyle=col(fm);x.setLineDash([]);
+  const dots=(n,sp,am)=>{if(g<1)return;x.globalAlpha=al;x.fillStyle=dk?'#fff':'#17181b';for(let i=0;i<n;i++){let t=(time*sp+i/n+f.ph)%1;if(sp<0)t=(t+1)%1;const[a,b]=pt(p,q,t,am*Math.sin(2*Math.PI*t));x.beginPath();x.arc(a,b,2.4,0,7);x.fill()}};
+  if(f.kind==='run'){
+   const n=9+Math.min(3,f.n)*3,am=(12+Math.min(3,f.n)*2.5)*k;x.lineWidth=dk?1:1.1;x.globalAlpha=al*(dk?.72:.8);
+   for(let i=0;i<n;i++)strand(p,q,am*Math.cos(Math.PI*i/n+time*.35+f.ph),g);
+   dots(f.n,.16,am*.5);
+  }else if(f.kind==='pub'){
+   x.lineWidth=1.3;x.globalAlpha=al*.9;x.setLineDash([6,5]);x.lineDashOffset=time*22;
+   for(const o of[-1,-.3,.6])strand(p,q,o*9*k+(o<0?-3:3),g);x.setLineDash([]);dots(f.n,-.22,-5*k);
+  }else{x.lineWidth=1.6;x.lineCap='round';x.globalAlpha=al*.95;x.setLineDash([.1,5]);strand(p,q,4*k,g);x.lineCap='butt';x.setLineDash([])}
+ }
+ const ends=new Set([...flows.values()].flatMap(f=>['q'+f.q,'m'+f.m]));
+ for(const[k,l]of[['q',S.qs],['m',S.ms]])for(const o of l)if(ends.has(k+o.id)){const p=A[k][o.id];if(!p)continue;x.globalAlpha=1;x.fillStyle=col(o);x.beginPath();x.arc(p[0],p[1],3.4,0,7);x.fill()}
+}
+let prev=0,clock=0;
+function frame(now){const dt=Math.min(.05,(now-prev)/1000);prev=now;if(view==='fleet'&&!still.matches){if(!lost)clock+=dt;draw(clock,dt)}requestAnimationFrame(frame)}
+
+/* ---------- Hover ---------- */
+function setHot(h){if(h===hot)return;hot=h;
+ const near=new Set();if(h)for(const f of flows.values())if(lit(f)){near.add('q'+f.q);near.add('m'+f.m)}if(typeof h==='string')near.add(h);
+ for(const[id,e]of[...Object.entries(qEl).map(([i,e])=>['q'+i,e]),...Object.entries(mEl).map(([i,e])=>['m'+i,e])]){e.classList.toggle('dim',!!h&&!near.has(id));e.classList.toggle('on',!!h&&near.has(id))}
+ if(still.matches)draw(0,1)}
+const VERB={run:'running',pub:'publishing',pin:'waiting for this machine'};
+$('stage').addEventListener('pointermove',e=>{
+ const b=e.target.closest('.q,.m');if(b){$('tip').hidden=true;setHot(b.dataset.q?'q'+b.dataset.q:'m'+b.dataset.m);return}
+ const s=$('stage').getBoundingClientRect(),mx=e.clientX-s.left,my=e.clientY-s.top;let best=null,bd=16;
+ for(const f of flows.values()){const p=A.q[f.q],q=A.m[f.m];if(!p||!q||f.end)continue;const t=(mx-p[0])/(q[0]-p[0]);if(t<0||t>1)continue;for(let i=-4;i<=4;i++){const a=pt(p,q,Math.max(0,Math.min(1,t+i*.02)),0),d=Math.hypot(a[0]-mx,a[1]-my);if(d<bd){bd=d;best=f}}}
+ setHot(best);$('tip').hidden=!best;
+ if(best){put($('tip'),`<b>${esc(best.q)} → ${esc(best.m)}</b>${plural(best.n,'job')} ${VERB[best.kind]}`);$('tip').style.left=Math.max(110,Math.min(W-110,mx))+'px';$('tip').style.top=my+'px'}
+});
+$('stage').addEventListener('pointerleave',()=>{setHot(null);$('tip').hidden=true});
+$('stage').addEventListener('focusin',e=>{const b=e.target.closest('.q,.m');if(b&&b.matches(':focus-visible'))setHot(b.dataset.q?'q'+b.dataset.q:'m'+b.dataset.m)});
+$('stage').addEventListener('focusout',()=>setHot(null));
+
+
+
+/* ---------- Dialogs and actions ---------- */
+let dlg=null;
+const open=(f,once)=>{dlg=null;for(const i of['dt','ds','da'])$(i)._h=null;const o=$('db'),n=o.cloneNode(false);n.hidden=false;o.replaceWith(n);if(f()===false)return void($('dlg').open&&$('dlg').close());dlg=once?null:f;if(!$('dlg').open)$('dlg').showModal()};
+// What a machine has, and how fast each kind of work runs. Both are blocks of label and value.
+const TOOLN={blender:'Blender',ffmpeg:'FFmpeg',node:'Node.js',git:'Git',docker:'Docker',ollama:'Ollama',claude:'Claude Code',codex:'Codex',agy:'Antigravity'};
+const list=(h,r)=>r.length?`<h4>${h}</h4><dl class="facts">${r.map(([a,b])=>`<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>`:'';
+const pace=s=>{const t=s.secs<1?`${Math.round(s.secs*1000)} ms`:s.secs<90?`${+s.secs.toFixed(1)} s`:span(s.secs);return s.per?`${t} a ${s.per}`:t};
+const gib=n=>Math.round(n/2**30);   // memory is sold in these
+const now=m=>m.lost?'':list('Right now',vitals(m).map(([,n,v])=>[n,v]))+list('AI agents here',(m.agents||[]).map(a=>[esc(a.title||a.folder||a.kind),`${DOES[a.state]}${a.why?': '+esc(a.why):''}`]));
+const about=m=>{const f=m.facts||{},has=Object.keys(TOOLN).filter(t=>f.tools?.[t]).map(t=>TOOLN[t]);
+ return list('What it has',[f.cores&&['Processor',plural(f.cores,'core')],f.ram&&['Memory',`${gib(f.ram[0])} of ${gib(f.ram[1])} GB free`],f.gpu&&['Graphics',esc(f.gpu.name)+(f.gpu.mem?`, ${gib(f.gpu.mem)} GB`:m.os==='Darwin'?', shares the main memory':'')],['Disk',`${bytes(m.disk[1]-m.disk[0])} free`],has.length&&['Programs',has.join(', ')]].filter(Boolean))};
+const speeds=(rs,name)=>list('How fast it has been',rs.slice(0,12).map(s=>[name(s),`${pace(s)} <span class="mute">over ${plural(s.n,'job')}</span>`]));
+const RANK={run:0,pub:1,wait:2},jobs=f=>S.jobs.filter(f).sort((a,b)=>RANK[a.state]-RANK[b.state]||a.id-b.id).slice(0,60);
+const jobRows=(js,where,more='')=>{const b=$('db');b.hidden=!js.length&&!more;if(!b._l){b._l=1;b.innerHTML='<div></div><div></div>'}put(b.children[1],more);rows(b.children[0],js,'rj',j=>[`<b>${epi(j,where&&j.q)}job ${j.id}</b><span class="sub">${doing(j)}</span>${j.p!=null?`<span class="track"><i style="width:${j.p*100}%"></i></span>`:''}`,`<button class="btn" data-job="${j.id}">Open</button>`])};
+const showQ=id=>open(()=>{const q=Q(id);if(!q)return false;put($('dt'),esc(id));put($('ds'),q.paused?'Paused: running jobs finish, waiting jobs stay put.':S.jobs.some(j=>j.q===id)?'Accepting work.':'No jobs in this queue.');
+ jobRows(jobs(j=>j.q===id),0,speeds(S.speeds.filter(s=>s.q===id),s=>`${esc(s.m)}<code title="${esc(s.kind)}">${esc(s.kind)}</code>`));put($('da'),`<button class="btn main" data-do="pause" data-id="${esc(id)}">${q.paused?'Resume queue':'Pause queue'}</button><button class="btn" data-go="add" data-id="${esc(id)}">Add a job</button><button class="btn" data-go="door" data-id="${esc(id)}">${q.door?'Its AI':'Connect its AI'}</button><button class="btn" data-drop="${esc(id)}">Remove project</button>`)});
+const showDrop=id=>{const p=S.ps.find(p=>p.id===id);if(!p)return;const n=jobs(j=>j.q===id&&j.state!=='wait').length;open(()=>{$('db').hidden=true;put($('dt'),`Remove ${esc(id)}?`);
+ put($('ds'),n?`${plural(n,'job')} still running. Cancel or wait for ${n===1?'it':'them'} first.`:`This permanently deletes ${p.jobs===1?'its 1 job':`its ${plural(p.jobs,'job')}`} and ${bytes(p.size)} of results from the server. Copies you have saved elsewhere stay. It can’t be undone.`);
+ put($('da'),(n?'':`<button class="btn main" data-do="remove" data-id="${esc(id)}">Remove project</button>`)+`<button class="btn" data-q="${esc(id)}">${n?'See its jobs':'Keep it'}</button>`)},1)};
+const showM=id=>open(()=>{const m=M(id);if(!m)return false;put($('dt'),esc(id));
+ put($('ds'),`${m.os==='Darwin'?'macOS':esc(m.os)}, takes ${esc(m.takes.join(', '))}, ${plural(m.slots,'slot')}. ${m.lost?'No signal: start its reporter to bring it back.':m.off?'Taken offline.':m.res?'Reserved: takes no new work until released.':'Taking work.'}`);
+ jobRows(jobs(j=>j.m===id||j.pin===id&&j.state==='wait'),1,now(m)+about(m)+speeds(S.speeds.filter(s=>s.m===id),s=>`${esc(s.q)}<code title="${esc(s.kind)}">${esc(s.kind)}</code>`));
+ const b=(d,t,c='')=>`<button class="btn ${c}" data-do="${d}" data-id="${esc(id)}">${t}</button>`;
+ put($('da'),m.lost?b('forget','Remove machine'):m.off?b('off','Bring online','main'):b('reserve',m.res?'Release':'Reserve','main')+b('off',on(m,'run').length?'Stop jobs and take offline':'Take offline'))});
+const PIC=/\.(png|jpe?g|webp|gif)$/i;
+const showJ=id=>{let j=null,at=0;const load=()=>api('/api/job?id='+id).then(d=>{j=d;if($('dlg').open&&dlg===f)f(1)},()=>{});
+ const f=got=>{put($('dt'),`${j&&j.label?esc(j.label)+', j':'J'}ob ${id}`);if(!j||got!==1&&Date.now()-at>1400){at=Date.now();load()}if(!j){put($('ds'),'Loading');put($('db'),'');put($('da'),'');return}
+  const a=S.jobs.find(x=>x.id===id),url=o=>`/api/output?job=${id}&path=${encodeURIComponent(o.path)}`,pics=j.outputs.filter(o=>PIC.test(o.path)).slice(0,12);
+  put($('ds'),`${esc(j.project)}, ${a?doing(a):j.state==='done'?`finished on ${esc(j.machine)} in ${span(j.finished-j.started)}`:j.state==='failed'?`failed: ${esc(j.why)}`:j.state==='ask'?'waiting for your yes':j.state==='cancelled'&&j.why==='you said no'?'you said no':j.state}.${j.lock&&j.state!=='ask'?' Locked in its own folder, with no internet.':''}${j.start>S.now&&j.state==='wait'?` Starts ${new Date(j.start*1000).toLocaleString([],{weekday:'short',hour:'numeric',minute:'2-digit'})}.`:''}${j.pick&&j.machine?` Why ${esc(j.machine)}: ${esc(j.pick[0].toLowerCase()+j.pick.slice(1))}.`:''}${j.note&&!j.pick.includes(j.note)?`<br><br><b>From the AI:</b> ${esc(j.note).replace(/\n/g,'<br>')}`:''}`);
+  $('db').hidden=false;
+  if(!$('db')._p){$('db')._p=1;$('db').innerHTML='<div></div><pre class="cmd"></pre><div></div><h4>What it printed</h4><pre class="out" tabindex="0"></pre>'}
+  const[pi,cmd,fi,,out]=$('db').children;
+  put(pi,pics.length?`<div class="pics">${pics.map(o=>`<a href="${url(o)}" target="_blank"><img src="${url(o)}" alt="${esc(o.path)}" loading="lazy"></a>`).join('')}</div>`:'');
+  cmd.textContent=j.cmd;
+  if(j.state==='ask'||j.lock&&j.files.length)put(fi,`<p>${why(j.ask)}${j.state==='ask'?' If you allow it, it runs without the lock, as your own account on that computer.':''}</p>`+(j.files.length?`<h4>Files sent with it</h4><div class="files">${j.files.map(f=>`<a href="/api/input?sha=${f.sha}" target="_blank"><span>${esc(f.name)}</span></a>`).join('')}</div>`:''));
+  else put(fi,j.outputs.length?`<div class="files">${j.outputs.map(o=>`<a href="${url(o)}" target="_blank"><span>${esc(o.path)}</span><span class="mute">${bytes(o.size)}</span></a>`).join('')}</div>`:j.batch&&j.state==='done'?'<p class="mute">Its piece was deleted here once the finished video was saved.</p>':'');
+  out.hidden=out.previousElementSibling.hidden=j.state==='ask';
+  const end=out.scrollTop+out.clientHeight>out.scrollHeight-8;if(out.textContent!==(j.tail||'Nothing yet.')){out.textContent=j.tail||'Nothing yet.';if(end)out.scrollTop=out.scrollHeight}
+  const b=(d,t,c='')=>`<button class="btn ${c}" data-do="${d}" data-id="${id}">${t}</button>`;
+  put($('da'),j.state==='ask'?b('allow','Allow once','main')+b('always','Always allow this')+b('refuse','Refuse'):j.state==='done'&&!j.reviewed?b('approve','Approve','main'):j.state==='failed'?b('retry','Try again','main')+(j.lock?b('unlock','Run without the lock'):'')+(j.state==='failed'&&!j.note?b('explain','Ask the AI why'):'')+(j.reviewed?'':b('approve','Dismiss')):j.state==='cancelled'?b('retry','Put back in the queue','main'):a?(j.state==='wait'&&j.start>S.now?b('start-now','Start now','main'):'')+b('cancel','Cancel job'):'')};
+ open(f)};
+const showAdd=qid=>open(()=>{put($('dt'),'Add a job');put($('ds'),'It goes to the machine that should finish it soonest. Everything the command writes to its out/ folder comes back here.');
+ $('db').innerHTML=`<label for="n-q">Project</label><input id="n-q" list="n-ql" maxlength="40" autocomplete="off" value="${esc(qid||'')}"><datalist id="n-ql">${S.qs.map(q=>`<option value="${esc(q.id)}">`).join('')}</datalist>
+ <label for="n-c">Command</label><textarea id="n-c" rows="3" spellcheck="false" placeholder="Type a command, for example: python3 resize.py photos"></textarea><p class="mute">Not sure what to type? <a class="link lamp" href="#ai" data-close>Ask the AI</a> to write it for you.</p>
+ <label for="n-f">Files it needs</label><input id="n-f" type="file" multiple>
+ <label for="n-t">Runs on</label><select id="n-t"><option value="any">Any machine</option><optgroup label="Any machine with"><option value="CPU">CPU</option><option value="Metal">Apple graphics (Metal)</option><option value="OptiX">NVIDIA graphics (OptiX)</option><option value="HIP">AMD graphics (HIP)</option></optgroup>${S.ms.length?`<optgroup label="Only on">${S.ms.map(m=>`<option value="@${esc(m.id)}">${esc(m.id)}</option>`).join('')}</optgroup>`:''}</select><label class="tick"><input type="checkbox" id="n-k"><span>I didn’t write this command. Lock it in its own folder, and ask me first if it looks risky.</span></label><p id="n-e" class="bad" role="alert"></p>`;
+ put($('da'),'<button class="btn main" data-go="new">Add job</button>')},1);
+async function addJob(b){
+ const err=(t,f)=>{put($('n-e'),esc(t));$('n-e').scrollIntoView({block:'nearest'});if(f){f.setAttribute('aria-invalid','true');f.focus();f.addEventListener('input',()=>{f.removeAttribute('aria-invalid');put($('n-e'),'')},{once:true})}};
+ try{
+  const project=$('n-q').value.trim(),cmd=$('n-c').value,t=$('n-t').value;
+  if(!project)return err('Not added yet: give the project a name.',$('n-q'));
+  if(!cmd.trim())return err('Not added yet: type the command to run. The grey text is only an example.',$('n-c'));
+  b.disabled=true;const files=await upload($('n-f').files,b);b.textContent='Adding…';
+  const d=await api('/api/jobs',{project,cmd,files,careful:$('n-k').checked,need:t[0]==='@'?'any':t,pin:t[0]==='@'?t.slice(1):null});
+  $('dlg').close();pull();note(d.ask.length?`Job ${d.id} needs your yes`:`Job ${d.id} added to ${project}`);if(d.ask.length)location.hash='approvals'}
+ catch(e){if(!$('n-e'))return note('That window was out of date. Open it again.');err('Not added: '+e.message);b.disabled=false;b.textContent='Add job'}}
+const box=(l,t)=>`<label>${l}</label><div class="copy"><pre>${esc(t)}</pre><button class="btn" data-copy="${esc(t)}">Copy</button></div>`;
+const day=t=>new Date(t*1000).toLocaleDateString([],{day:'numeric',month:'short'});
+// A project's own key: made here, shown once, and only good for that project's jobs.
+const showDoor=id=>open(()=>{const has=id&&Q(id)?.door;put($('dt'),id?`${esc(id)}: its AI`:'Connect a project’s AI');
+ put($('ds'),has?`Its AI can send jobs since ${day(has.made)}, ${has.used?`and last did something ${span(S.now-has.used)} ago`:'but has not used it yet'}. If you no longer have the key, make a new one. The old one stops working.`
+  :'An AI working in one of your projects can then send its own jobs here, follow them and collect the results. It sees only the jobs it sent. New commands run locked in, and risky ones wait for your yes.');
+ $('db').hidden=!!id;$('db').innerHTML=id?'':`<label for="d-q">Project</label><input id="d-q" list="d-ql" maxlength="40" autocomplete="off"><datalist id="d-ql">${S.qs.map(q=>`<option value="${esc(q.id)}">`).join('')}</datalist><p id="d-e" class="bad" role="alert"></p>`;
+ put($('da'),`<button class="btn main" data-go="key" data-id="${esc(id||'')}">${has?'Make a new key':'Make a key'}</button>${has?`<button class="btn" data-do="close-door" data-id="${esc(id)}">Disconnect it</button>`:''}`)},1);
+async function makeKey(b,id){
+ const project=id||$('d-q').value.trim();if(!project)return put($('d-e'),'Give the project a name.'),$('d-q').focus();
+ b.disabled=true;try{const{key}=await api('/api/door',{project});pull();
+ const word=/^[\w.-]+$/.test(project)?project:`"${project}"`,file=`gridopia.py setup ${word} --server ${S.server}`;
+ open(()=>{put($('dt'),`Connect ${esc(project)}`);put($('ds'),'Do this once, on the computer where the project’s AI works. The key is only shown now.');$('db').hidden=false;
+  $('db').innerHTML=box('1. Run this on a Mac or Linux',`curl -fsSO ${S.server}/gridopia.py && python3 ${file}`)+box('Or on Windows (PowerShell)',`curl.exe -fsSO ${S.server}/gridopia.py; py ${file}`)+box('2. Paste this when it asks for the key',key)
+   +box('3. Tell the project’s AI, or add this to its instructions',`This project can run heavy work on my other computers through Gridopia. Run "python3 ~/.gridopia/gridopia.py --help" before you use it, and add "--project ${project}" right after "gridopia.py". On Windows, use "py" and "%USERPROFILE%\\.gridopia\\gridopia.py".`)
+   +'<p class="mute" style="margin-top:14px">Anyone with this key can send jobs as this project. It can’t open the dashboard, approve jobs or see other projects.</p>';put($('da'),'<button class="btn main" data-close>Done</button>')},1)}
+ catch(e){b.disabled=false;note(e.message)}}
+const NEWKEY={anthropic:['Anthropic','platform.claude.com, under API keys','sk-ant-…'],openrouter:['OpenRouter','openrouter.ai, under Keys','sk-or-…']};
+const showKey=v=>open(()=>{const[n,where,eg]=NEWKEY[v],has=AI.keys[v];put($('dt'),`${n} key`);put($('ds'),`Make one at ${where}. Requests with it are billed to you by ${n}, up to the monthly limit you set here. Setting a limit there too is wise. It is kept on the server and never shown again.`);
+ $('db').innerHTML=`<form id="k-f"><label for="k-v">Key</label><input id="k-v" type="password" placeholder="${eg}" autocomplete="off" spellcheck="false"><p id="k-e" class="bad" role="alert"></p></form>`;$('k-f').onsubmit=e=>{e.preventDefault();$('da').querySelector('button').click()};
+ put($('da'),`<button class="btn main" data-go="key-save" data-id="${v}">Save key</button>${has?`<button class="btn" data-go="key-gone" data-id="${v}">Remove key</button>`:''}`)},1);
+const showExtra=()=>open(()=>{put($('dt'),'Add a model');put($('ds'),'The newest from the biggest companies are listed already. For another, copy its full name from openrouter.ai.');
+ $('db').innerHTML='<form id="k-f"><label for="k-v">Model</label><input id="k-v" placeholder="google/gemini-helium" autocomplete="off" autocapitalize="off" spellcheck="false"><p id="k-e" class="bad" role="alert"></p></form>';$('k-f').onsubmit=e=>{e.preventDefault();$('da').querySelector('button').click()};put($('da'),'<button class="btn main" data-go="extra-save">Add model</button>')},1);
+async function sendKey(b,body,done){if(!Object.values(body).at(-1)&&b.dataset.go!=='key-gone')return put($('k-e'),'Paste it here first.'),$('k-v').focus();
+ b.disabled=true;try{AI=await api('/api/ai',body);aiAt=0;$('dlg').close();PAGE.ai();note(done)}catch(e){b.disabled=false;put($('k-e'),esc(e.message))}}
+const showJoin=()=>api('/api/key').then(({key})=>open(()=>{put($('dt'),'Connect a machine');
+ put($('ds'),S.open?'Run this on the computer you want to add. It needs Python 3.9 or newer.':'This server only answers on its own computer right now. Restart it with --tailscale to add others.');
+ $('db').innerHTML=box('Mac or Linux',`curl -fsSO ${S.server}/agent.py && python3 agent.py --server ${S.server}`)+(S.open?box('Windows (PowerShell)',`curl.exe -fsSO ${S.server}/agent.py; py agent.py --server ${S.server}`):'')+box('Machine key, when it asks',key)+'<p class="mute" style="margin-top:14px">Anyone with the dashboard password can run commands on connected machines, so keep it to yourself.</p>';
+ put($('da'),'')},1),e=>note(e.message));
+
+document.addEventListener('click',e=>{
+ if(e.target.closest('[data-close]'))$('dlg').close();
+ const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+ if(d.do){const j=['cancel','retry','approve','allow','always','refuse','unlock','explain','start-now'].includes(d.do);act(d.do,j?+d.id:d.id);rulesAt=0;if(['approve','forget','remove','allow','always','refuse','close-door'].includes(d.do))$('dlg').close();return}
+ if(d.go==='new')return addJob(b);if(d.go==='try')return setAi({try:d.id});if(d.go==='ai-key')return showKey(d.id);if(d.go==='ai-extra')return showExtra();if(d.go==='key-save')return sendKey(b,{key:d.id,value:$('k-v').value.trim()},'Key saved. Set a monthly limit, then pick a model');if(d.go==='key-gone')return sendKey(b,{key:d.id,value:''},'Key removed');if(d.go==='extra-save')return sendKey(b,{extra:$('k-v').value.trim()},'Model added');if(d.go==='door')return showDoor(d.id);if(d.go==='key')return makeKey(b,d.id);if(d.go==='alerts')return alertsOn(b);if(d.go==='ai-on')return setAi({resume:true});if(d.go==='ai-off')return setAi({pause:true});if(d.go==='add'||b.id==='add')return showAdd(d.id);if(d.go==='join'||b.id==='join')return showJoin();
+ if(d.copy)return void(navigator.clipboard?.writeText(d.copy).then(()=>b.textContent='Copied',()=>note('Select the text to copy it'))??note('Select the text to copy it'));
+ if(d.drop)return showDrop(d.drop);if(d.job)return showJ(+d.job);if(d.q)return showQ(d.q);if(d.m)return showM(d.m);
+ if(d.f)filter=d.f;else if(d.s)sort=d.s;else if(b.id==='dx')return $('dlg').close();
+ else if(b.id==='theme'){root.dataset.theme=dark()?'light':'dark';try{localStorage.theme=root.dataset.theme}catch{}}else return;
+ render();const back=d.f?`[data-f=${d.f}]`:d.s?`[data-s=${d.s}]`:null;if(back)document.querySelector(back).focus({preventScroll:true});
+});
+$('dlg').addEventListener('click',e=>{if(e.target===$('dlg')&&dlg)$('dlg').close()});
+$('dlg').addEventListener('close',()=>{dlg=null});
+function route(){const h=location.hash.slice(1);view=VIEWS[h]?h:'fleet';for(const k in VIEWS)$('v-'+k).hidden=k!==view;$('title').textContent=VIEWS[view];
+ for(const a of $('nav').children)a.dataset.v===view?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current');render()}
+
+try{if(localStorage.theme)root.dataset.theme=localStorage.theme}catch{}
+route();addEventListener('hashchange',route);
+const ro=new ResizeObserver(()=>{measure();drawCity()});ro.observe($('stage'));document.fonts?.ready.then(measure);
+pull();setInterval(pull,1500);requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>

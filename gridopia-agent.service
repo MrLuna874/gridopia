@@ -1,0 +1,18 @@
+# Starts the Gridopia reporter when a Linux computer boots. Change the user and folder to yours, and the name.
+[Unit]
+Description=Gridopia reporter
+After=network-online.target gridopia-server.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=you
+WorkingDirectory=/home/you/gridopia
+Environment=PATH=/home/you/.local/bin:/usr/local/bin:/usr/bin:/bin:/snap/bin
+ExecStart=/usr/bin/python3 -u agent.py --name my-server
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

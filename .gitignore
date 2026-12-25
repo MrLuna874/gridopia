@@ -1,0 +1,10 @@
+# The queue, results, password and keys. Never commit these.
+data/
+secrets.json
+keys.json
+*.db
+*.db-*
+
+__pycache__/
+*.log
+.DS_Store

@@ -1,0 +1,965 @@
+#!/usr/bin/env python3
+"""Checks Gridopia end to end on this computer with throwaway machines (Mac or Linux, about a minute).
+
+  python3 test.py              every check
+  python3 test.py jobs lock   only these groups
+"""
+import hashlib, json, os, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+import server  # noqa: E402
+from server import Gridopia, for_windows  # noqa: E402
+
+HERE = Path(__file__).resolve().parent
+ENV = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}
+
+
+class Rig:
+    """One server with its own port and folder, plus any machines a group of checks needs."""
+
+    def __init__(self, port, tmp):
+        self.port, self.dir, self.url, self.procs, self.out, self.bad = port, Path(tmp), f'http://127.0.0.1:{port}', [], [], 0
+        self.serve()
+        s = json.loads((self.dir / 'data/secrets.json').read_text())
+        self.pw, self.key = s['password'], s['machine_key']
+
+    def spawn(self, name, *a):
+        with open(self.dir / f'{name}.log', 'a') as log:
+            p = subprocess.Popen([sys.executable, *map(str, a)], stdout=log, stderr=log, env={**ENV, **getattr(self, 'env', {}), 'GRIDOPIA_KEY': getattr(self, 'key', '')}, cwd=HERE)
+        self.procs.append(p)
+        return p
+
+    def serve(self):
+        self.server = self.spawn('server', 'server.py', '--port', self.port, '--data', self.dir / 'data')
+        assert self.until(lambda: self.up(), 10), 'server did not start'
+
+    def up(self):
+        try:
+            return urllib.request.urlopen(self.url + '/agent.py').status == 200
+        except OSError:
+            return False
+
+    def agent(self, name, *a, home=None):
+        return self.spawn(name, 'agent.py', '--server', self.url, '--name', name, '--home', self.dir / (home or name), *(a or ('--takes', 'cpu')))
+
+    def try_agent(self, name, key=None):
+        return subprocess.run([sys.executable, 'agent.py', '--server', self.url, '--name', name, '--home', str(self.dir / ('try-' + name))], env={**ENV, 'GRIDOPIA_KEY': key or self.key},
+                              cwd=HERE, capture_output=True, text=True, timeout=20).stderr
+
+    def raises(self, kind, f, text=''):
+        try:
+            f()
+        except kind as e:
+            return text in str(e)
+        return False
+
+    def req(self, method, path, body=None, tok=None, kind='application/json'):
+        r = urllib.request.Request(self.url + path, None if body is None else json.dumps(body).encode(), {'Authorization': 'Bearer ' + (tok or self.pw), 'Content-Type': kind}, method=method)
+        try:
+            with urllib.request.urlopen(r) as x:
+                return x.status, json.loads(x.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    def job(self, i):
+        return self.req('GET', f'/api/job?id={i}')[1]
+
+    def add(self, cmd, **k):
+        c, b = self.req('POST', '/api/jobs', {'project': 't', 'cmd': cmd, 'need': 'any', **k})
+        assert c == 200, b
+        return b['id']
+
+    def do(self, what, i):
+        return self.req('POST', '/api/do', {'do': what, 'id': i})[0]
+
+    def is_(self, i, state, t=30):
+        return self.until(lambda: self.job(i)['state'] == state, t)
+
+    def machines(self):
+        return {m['id']: m for m in self.req('GET', '/api/state')[1]['ms']}
+
+    def ready(self, *names):
+        return self.until(lambda: all(n in self.machines() and not self.machines()[n]['lost'] for n in names))
+
+    @staticmethod
+    def until(f, t=30):
+        end = time.time() + t
+        while time.time() < end:
+            if f():
+                return True
+            time.sleep(.3)
+        return False
+
+    def ok(self, name, good):
+        self.bad += not good
+        self.out.append(f"{'PASS' if good else 'FAIL'} {name}")
+
+    def close(self):
+        for p in reversed(self.procs):
+            if p.poll() is None:
+                p.terminate()
+        for p in self.procs:
+            p.wait(20)
+        for f in self.dir.glob('*.log'):
+            self.ok(f'no crash in {f.name}', 'Traceback' not in f.read_text())
+
+
+def jobs(r):
+    want = r'blender -b -o "%GRIDOPIA_OUT%\f_####" -f 1'
+    r.ok('Blender on Windows saves into the job folder', all(for_windows(f'blender -b -o {o} -f 1') == want for o in ('out/f_####', r'out\f_####', '"out/f_####"', './out/f_####')))
+    r.ok('other Windows commands are left alone', all(for_windows(c) == c for c in ('copy a.txt out/a.txt', 'blender -b -o D:/keep/f_#### -f 1', 'sort -o out/x')))
+    r.ok('secrets are private', oct((r.dir / 'data/secrets.json').stat().st_mode)[-3:] == '600')
+    r.ok('nothing without the password', r.req('GET', '/api/state', tok='x')[0] == 401)
+    r.ok('machine key cannot add jobs', r.req('POST', '/api/jobs', {'project': 't', 'cmd': 'id', 'need': 'any'}, tok=r.key)[0] == 401)
+    r.ok('machine key cannot read the queue', r.req('GET', '/api/state', tok=r.key)[0] == 401)
+    r.ok('posts from other sites are refused', r.req('POST', '/api/jobs', {}, kind='text/plain')[0] == 415)
+    r.agent('alpha', '--takes', 'cpu', '--slots', '2')
+    r.agent('beta', '--takes', 'cpu,metal')
+    r.agent('gamma', '--takes', 'cpu,hip')
+    r.ok('machines connect', r.ready('alpha', 'beta', 'gamma'))
+    i = r.add('echo hello; mkdir out/sub; echo data > out/sub/a.txt; echo é > "out/b c.txt"')
+    r.is_(i, 'done')
+    j = r.job(i)
+    r.ok('files come back', [o['path'] for o in j['outputs']] == ['b c.txt', 'sub/a.txt'] and (r.dir / f'data/store/{i}/sub/a.txt').read_text() == 'data\n' and 'hello' in j['tail'])
+    i = r.add('echo oops; exit 3')
+    r.is_(i, 'failed')
+    j = r.job(i)
+    r.ok('failures say why', j['code'] == 3 and 'oops' in j['tail'] and 'code 3' in j['why'])
+    big = r.dir / 'big.bin'
+    big.write_bytes(os.urandom(30_000_000))
+    o = subprocess.run([sys.executable, 'submit.py', '--project', 'big', '--on', 'metal', '--file', str(big), '--server', r.url, '--data', str(r.dir / 'data'), 'cp big.bin out/x.bin'], capture_output=True, text=True, env=ENV, cwd=HERE)
+    i = int(o.stdout.split()[-1])
+    r.ok('30 MB survives the round trip, on the Metal machine', r.is_(i, 'done') and (r.dir / f'data/store/{i}/x.bin').read_bytes() == big.read_bytes() and r.job(i)['machine'] == 'beta')
+    i = r.add('true', need='HIP')
+    r.ok('AMD jobs go to the AMD machine', r.is_(i, 'done') and r.job(i)['machine'] == 'gamma')
+    i = r.add('true', need='OptiX')
+    r.ok('a waiting job says what it needs', 'OptiX' in r.job(i)['why'])
+    r.do('cancel', i)
+    i = r.add(f'echo PROGRESS 0.4; sleep 60{r.port} & sleep 61{r.port}')
+    r.ok('progress is reported', r.until(lambda: r.job(i)['p'] == .4))
+    r.do('cancel', i)
+    r.ok('cancel stops everything the job started', r.until(lambda: subprocess.run(['pgrep', '-f', f'sleep 6[01]{r.port}$'], capture_output=True).returncode, 12))
+
+
+def restarts(r):
+    a, b = r.agent('alpha'), r.agent('beta')
+    r.ready('alpha', 'beta')
+    i = r.add('sleep 8; echo z > out/z')
+    r.is_(i, 'run')
+    r.server.terminate()
+    r.server.wait()
+    time.sleep(4)
+    r.serve()
+    r.ok('a job survives a server restart', r.is_(i, 'done') and r.job(i)['tries'] == 1)
+    r.ready('alpha', 'beta')
+    i = r.add('sleep 5; echo z > out/z')
+    r.is_(i, 'run')
+    w = r.job(i)['machine']
+    p = {'alpha': a, 'beta': b}[w]
+    p.terminate()
+    p.wait(15)
+    r.ok('stopping a machine hands its job over at once', r.until(lambda: r.job(i)['machine'] not in (None, w), 5) and r.is_(i, 'done'))
+    r.ok('only one reporter runs per machine', 'already running' in subprocess.run([sys.executable, 'agent.py', '--home', str(r.dir / ({'alpha', 'beta'} - {w}).pop())], env=ENV, cwd=HERE, capture_output=True, text=True, timeout=20).stderr)
+    p = r.agent('renamed', home=w)
+    r.ok('a machine can be renamed', r.ready('renamed') and w not in r.machines())
+    i = r.add('true', pin='renamed')
+    p.terminate()
+    p.wait(15)
+    r.agent('again', home=w)
+    r.ok('jobs pinned to it follow the new name', r.ready('again') and r.job(i)['pin'] == 'again' and r.is_(i, 'done'))
+
+
+def lost(r):
+    r.agent('alpha')
+    g = r.agent('gamma')
+    r.ready('alpha', 'gamma')
+    r.ok('two machines cannot share a name', 'already connected' in r.try_agent('alpha'))
+    r.ok('a wrong key is refused', 'key is not right' in r.try_agent('zed', 'nope'))
+    i = r.add('sleep 4; echo z > out/z', pin='gamma')
+    r.is_(i, 'run')
+    g.kill()
+    r.ok('a dead machine loses its job after a while', r.is_(i, 'wait', 60))
+    r.ok('and the dashboard says it dropped out', r.until(lambda: r.req('GET', '/api/state')[1]['bad'] == ['gamma dropped out while it was working'], 5))
+    r.agent('gamma')
+    r.ok('and finishes it when it returns', r.is_(i, 'done') and r.job(i)['tries'] == 2)
+    r.ok('and the warning goes away', r.req('GET', '/api/state')[1]['bad'] == [])
+
+
+def uploads(r):
+    r.agent('alpha')
+    r.agent('beta')
+    r.ready('alpha', 'beta')
+    i = r.add('sleep 20', pin='alpha')
+    r.is_(i, 'run')
+    put = lambda path, who='alpha': r.req('PUT', '/api/machine/output?' + urllib.parse.urlencode({'job': i, 'try': 1, 'name': who, 'path': path, 'sha': '0' * 64}), {}, tok=r.key)[0]
+    for path in ('../x', '/etc/x', 'a/../../x', 'a\\..\\x'):
+        r.ok(f'path {path!r} is refused', put(path) == 400)
+    r.ok('a machine cannot write to another\'s job', put('x', 'beta') == 409)
+    r.ok('a damaged upload is refused', put('x') == 422)
+    r.do('off', 'alpha')
+    r.ok('taking a machine offline frees its job', r.job(i)['state'] == 'wait' and r.job(i)['why'] == 'alpha is taken offline')
+
+
+def removal(r):
+    r.agent('solo')
+    r.ready('solo')
+
+    def add(project, cmd, *names):
+        fs = []
+        for n in names:
+            f = r.dir / n
+            f.write_text(n)
+            fs += ['--file', str(f)]
+        o = subprocess.run([sys.executable, 'submit.py', '--project', project, '--server', r.url, '--data', str(r.dir / 'data'), *fs, cmd], capture_output=True, text=True, env=ENV, cwd=HERE)
+        return int(o.stdout.split()[-1])
+    a, b = add('old', 'echo 1 > out/1', 'both', 'mine'), add('new', 'echo 2 > out/2', 'both')
+    r.is_(a, 'done')
+    r.is_(b, 'done')
+    c = add('old', 'sleep 30')
+    r.is_(c, 'run')
+    state = lambda: r.req('GET', '/api/state')[1]
+    r.ok('storage lists each project and its size', {p['id']: (p['jobs'], p['size']) for p in state()['ps']} == {'old': (2, 2), 'new': (1, 2)})
+    r.ok('a project with a running job is not removed', r.do('remove', 'old') == 409 and r.is_(a, 'done'))
+    r.do('cancel', c)
+    r.ok('a finished project can be removed', r.do('remove', 'old') == 200 and [p['id'] for p in state()['ps']] == ['new'] and r.req('GET', f'/api/job?id={a}')[0] == 404)
+    r.ok('its files go with it', not (r.dir / f'data/store/{a}').exists() and len(os.listdir(r.dir / 'data/inputs')) == 1)
+    r.ok('other projects keep theirs', (r.dir / f'data/store/{b}/2').read_text() == '2\n' and r.is_(b, 'done'))
+    r.ok('removing an unknown project says so', r.do('remove', 'nope') == 404)
+    r.ok('the machine carries on after that', r.is_(add('old', 'true'), 'done'))
+
+
+def labels(r):
+    """A label keeps the parts of one project apart."""
+    d = Gridopia(r.dir / 'other')
+    d.poll({'name': 'm', 'uid': 'm', 'takes': ['CPU'], 'slots': 9, 'disk': [0, 1 << 40]})
+    cmds = {k: d.add({'project': 'story', 'label': k, 'cmd': f'draw {k} 0 60', 'need': 'any', 'units': 60})['id'] for k in ('part2', 'part10')}
+    for (k, i), secs in zip(cmds.items(), (60, 600)):
+        d.learn({**d.job(i), 'machine': 'm'}, secs)
+    r.ok('each label has its own speeds', {s['kind'].split(':')[0]: s['secs'] for s in d.all('select * from speeds')} == {'part2': 1, 'part10': 10})
+    s = d.state()
+    r.ok('the dashboard shows the label', {j['label'] for j in s['jobs']} == set(cmds) and any('story, part2, job' in l['t'] for l in s['log']))
+    r.ok('labels are checked', r.raises(server.Bad, lambda: d.add({'project': 'p', 'label': '<b>', 'cmd': 'x', 'need': 'any'})))
+
+
+def placing(r):
+    """Which machine a job goes to. These machines are played by the checks, so their speeds and loads are known."""
+    from server import frames_in, kind_of, tools_in
+    r.ok('programs in a command are recognised', tools_in('cd x && A=1 blender -b a.blend | ffmpeg -i - y') == ['blender', 'ffmpeg'] and tools_in('echo blender; ./ffmpeg -h') == [])
+    r.ok('frames are counted', [frames_in(c) for c in ('blender -b a -s 5 -e 24 -a', 'blender -b a -f 3', 'blender -b a -a', 'sort -s 1 -e 9')] == [20, 1, 0, 0])
+    r.ok('the same work with other numbers is one kind', kind_of('blender -b a.blend  -s 1 -e 24 -a') == kind_of('blender -b a.blend -s 25 -e 48 -a'))
+    G = 1 << 30
+    have = {'mac': dict(takes=['CPU', 'Metal'], tools={'blender': True, 'ffmpeg': False}, cores=10, ram=[8 * G, 16 * G]),
+            'pc': dict(takes=['CPU', 'HIP'], tools={'blender': True, 'ffmpeg': False}, cores=12, ram=[20 * G, 32 * G]),
+            'box': dict(takes=['CPU'], tools={'blender': False, 'ffmpeg': True}, cores=8, ram=[12 * G, 16 * G])}
+    held = {n: {} for n in have}
+
+    def beat(name, **k):
+        m = {**have[name], **k}
+        a = r.req('POST', '/api/machine/poll', {'name': name, 'uid': name, 'takes': m['takes'], 'slots': 1, 'os': 'Linux', 'util': m.get('util', 0), 'what': 'Cores', 'disk': m.get('disk', [0, 500 * G]), 'scratch': 0,
+                                                'facts': {'cores': m['cores'], 'ram': m['ram'], 'gpu': None, 'tools': m['tools']}, 'jobs': [{'id': i, 'try': t, 'p': m.get('p')} for i, t in held[name].items()]}, tok=r.key)
+        assert a[0] == 200, a
+        held[name].update({s['id']: s['try'] for s in a[1]['start']})
+        return a
+
+    def end(i):
+        n = r.job(i)['machine']
+        beat(n)
+        for s in ('pub', 'done'):
+            r.req('POST', '/api/machine/finish', {'name': n, 'job': i, 'try': held[n][i], 'state': s, 'size': 0}, tok=r.key)
+        del held[n][i]
+        return n
+
+    def spend(i, secs):
+        """Make a running job look as if it started this long ago."""
+        import sqlite3
+        d = sqlite3.connect(r.dir / 'data/gridopia.db', timeout=10)
+        d.execute('update jobs set started=started-? where id=?', (secs, i))
+        d.commit()
+        d.close()
+    for n in have:
+        beat(n)
+    at = lambda i: r.job(i)['machine']
+    i = r.add('ffmpeg -version')
+    r.ok('a job goes where its program is installed', at(i) == 'box')
+    end(i)
+    r.do('off', 'box')
+    i = r.add('ffmpeg -version')
+    r.ok('and says so when nobody free has it', 'mac has no ffmpeg' in r.job(i)['why'] and 'box is taken offline' in r.job(i)['why'])
+    r.do('cancel', i)
+    r.do('off', 'box')
+    beat('pc', util=95)
+    i = r.add('true')
+    r.ok('unknown work goes to the most free power', at(i) == 'mac' and 'free power' in r.job(i)['pick'])
+    end(i)
+    beat('pc')
+    beat('mac', ram=[G // 4, 16 * G])
+    beat('box', disk=[499 * G, 500 * G])
+    r.do('reserve', 'pc')
+    i = r.add('true 2')
+    r.ok('a machine short of memory or disk still beats waiting', at(i) in ('mac', 'box'))
+    end(i)
+    r.do('reserve', 'pc')
+    i = r.add('true 3')
+    r.ok('but is the last choice', at(i) == 'pc')
+    end(i)
+    for n in have:
+        beat(n)
+    cmd = 'blender -b a.blend -s %d -e %d -a'
+    first = {}
+    for k in range(2):   # one try each: the PC needs 1 s a frame, the Mac 3 s
+        i = r.add(cmd % (k * 10 + 1, k * 10 + 10))
+        n = at(i)
+        spend(i, 10 if n == 'pc' else 30)
+        first[end(i)] = i
+    r.ok('each machine that can do it gets one try', set(first) == {'mac', 'pc'} and 'learn' in r.job(first['mac'])['pick'] + r.job(first['pc'])['pick'])
+    sp = {s['m']: s for s in r.req('GET', '/api/state')[1]['speeds'] if 'blender' in s['kind']}
+    r.ok('speeds are kept per frame', abs(sp['pc']['secs'] - 1) < .3 and abs(sp['mac']['secs'] - 3) < .3 and sp['pc']['per'] == 'frame')
+    beat('pc', util=90)
+    i = r.add(cmd % (1, 100))
+    r.ok('then the fastest gets it, and the job says why', at(i) == 'pc' and r.job(i)['pick'] == 'Fastest for this kind of job, about 2 min')
+    spend(i, 80)
+    beat('pc', p=.8)
+    j = r.add(cmd % (1, 100))
+    r.ok('a job waits for a fast machine that is nearly free', at(j) is None and 'waiting for pc' in r.job(j)['why'])
+    k = r.add(cmd % (1, 100))
+    r.ok('and counts the jobs already waiting for it', at(k) is None or at(k) == 'mac')
+    r.ok('a job with no better place to wait for starts at once', at(r.add('true 9')) == 'box')
+    r.do('off', 'pc')
+    r.ok('it stops waiting if that machine goes away', 'mac' in (at(i), at(j), at(k)))
+    r.do('remove', 't')
+    r.ok('bad reports are refused', r.req('POST', '/api/machine/poll', {'name': 'mac', 'uid': 'mac', 'takes': ['CPU'], 'slots': 1, 'disk': [0, 1], 'facts': {'ram': ['a', 'b']}}, tok=r.key)[0] == 400)
+    r.ok('older reporters still work', r.req('POST', '/api/machine/poll', {'name': 'old', 'uid': 'old', 'takes': ['CPU'], 'slots': 1, 'disk': [0, 500 * G]}, tok=r.key)[0] == 200)
+
+
+def safety(r):
+    """What jobs from an AI, or marked careful, may do. The machines here are played by the checks."""
+    import rules
+    G, take = 1 << 30, {'locks': (['CPU', 'Metal'], True), 'windows': (['CPU', 'HIP'], False)}
+    held = {}
+
+    def beat(n):
+        c, a = r.req('POST', '/api/machine/poll', {'name': n, 'uid': n, 'takes': take[n][0], 'slots': 9, 'os': 'Windows' if n == 'windows' else 'Darwin', 'disk': [0, 500 * G],
+                                                   'facts': {'cores': 4, 'ram': [8 * G, 16 * G], 'tools': {'blender': True}, 'lock': take[n][1]}, 'jobs': [{'id': i, 'try': 1} for i, m in held.items() if m == n]}, tok=r.key)
+        held.update({s['id']: n for s in a['start']})
+        return {s['id']: s for s in a['start']}
+
+    def send(cmd, *files, **k):
+        fs = []
+        for name, text in files:
+            q = urllib.request.Request(r.url + '/api/input', text.encode(), {'Authorization': 'Bearer ' + r.pw, 'Content-Type': 'application/octet-stream'}, method='PUT')
+            fs.append({'name': name, 'sha': json.loads(urllib.request.urlopen(q).read())['sha']})
+        return r.add(cmd, files=fs, **{'careful': True, **k})
+    beat('locks'), beat('windows')
+    look = lambda i: (r.job(i)['state'], r.job(i)['lock'], r.job(i)['machine'])
+    i = send('python3 make.py', ('make.py', 'print(1)'))
+    r.ok('a new command runs locked, only where there is a lock', look(i) == ('run', 'new', 'locks') and beat('locks')[i]['lock'] == 'new')
+    i = r.add('python3 make.py', pin='windows')
+    r.ok('your own commands are left alone', look(i) == ('run', '', 'windows') and beat('windows')[i]['lock'] == '')
+    i = send('python3 make.py', pin='windows')
+    r.ok('a new command that can only run on Windows asks first', r.job(i)['state'] == 'ask' and "can't lock" in r.job(i)['ask'])
+    r.ok('and never starts by itself', i not in beat('windows') and i not in beat('locks'))
+    r.ok('a job waiting for a yes cannot be skipped ahead', r.do('retry', i) == 400 and r.do('unlock', i) == 400 and r.job(i)['state'] == 'ask')
+    r.do('refuse', i)
+    r.ok('no means no', r.job(i)['state'] == 'cancelled' and r.do('allow', i) == 409)
+    r.do('retry', i)
+    r.ok('putting it back asks again', r.job(i)['state'] == 'ask')
+    r.do('allow', i)
+    r.ok('yes lets it run, once', look(i) == ('run', '', 'windows') and r.job(send('python3 make.py', pin='windows'))['state'] == 'ask')
+    asked = {c: json.loads(r.job(send(c, *f))['ask'] or '[]') for c, *f in (('pip install x',), ('rm -rf ~/Desktop',), ('git push',), ('sudo ls',), ('sh go.sh', ('go.sh', 'npm install left-pad')))}
+    r.ok('installing, deleting outside, sending out and system changes ask', all(asked.values()) and 'go.sh' in asked['sh go.sh'][0])
+    i = send('sh up.sh', ('up.sh', 'curl x'))
+    r.do('always', i)
+    r.ok('always allow covers the same command and files', look(send('sh up.sh', ('up.sh', 'curl x')))[:2] == ('run', ''))
+    r.ok('but not if a file changed', r.job(send('sh up.sh', ('up.sh', 'curl y')))['state'] == 'ask' and r.job(send('sh up.sh', ('up.sh', 'curl x'), project='u'))['state'] == 'ask')
+    r.do('stop-allowing', r.req('GET', '/api/rules')[1]['allowed'][0]['id'])
+    r.ok('and can be taken back', r.job(send('sh up.sh', ('up.sh', 'curl x')))['state'] == 'ask')
+    b = 'blender -b s.blend -o out/f_#### -s 1 -e 2 -a'
+    i = send(b, ('s.blend', 'scene one'))
+    r.ok('a plain render runs locked, with scene scripts off', look(i) == ('run', 'render', 'locks') and ' -Y ' in r.job(i)['cmd'])
+    r.ok('a new scene on Windows asks first', r.job(send(b, ('s.blend', 'scene one'), pin='windows'))['state'] == 'ask')
+    r.add('blender -b s.blend -f 1', files=json.loads(json.dumps(r.job(i)['files'])))
+    r.ok('a scene you used before does not', look(send(b, ('s.blend', 'scene one'), need='HIP')) == ('run', 'render', 'windows'))
+    r.ok('a render that runs a script is no plain render', all(rules.blender_render(c, ['s.blend']) is None for c in (b + ' -P x.py', b + '; ls', b.replace('out/', '/x/'), b.replace('out/', 'out/../'), b.replace('s.blend', 't.blend'), b + ' --python-expr 1', b.replace('-o', '-y -o'), 'blender -b s.blend -o out/$(ls) -f 1', b + ' -- --python x')))
+    r.ok('the machine key cannot say yes', r.req('POST', '/api/do', {'do': 'allow', 'id': i}, tok=r.key)[0] == 401)
+    r.ok('files can be read before you decide', urllib.request.urlopen(urllib.request.Request(r.url + '/api/input?sha=' + r.job(i)['files'][0]['sha'], headers={'Authorization': 'Bearer ' + r.pw})).read() == b'scene one')
+
+
+def lock(r):
+    """The real lock, on this computer."""
+    r.agent('real')
+    r.ready('real')
+    if not r.machines()['real']['facts']['lock']:
+        return r.ok('SKIPPED: this computer has no lock', True)
+    out = r.dir / 'outside'
+    out.write_text('private')
+    run = lambda cmd: r.add(cmd, careful=True)
+    hide = lambda p: f"$(printf '{''.join(f'{chr(92)}{ord(c):03o}' for c in str(p))}')"   # a path the text check can't see
+    i = run('echo hi > out/a; echo h > out/h; cd && mkdir x && echo y > x/y && cat x/y')
+    r.ok('a locked job works and sends its files back', r.is_(i, 'done') and [o['path'] for o in r.job(i)['outputs']] == ['a', 'h'] and 'y' in r.job(i)['tail'])
+    i = run(f'cat "{hide(out)}" > out/x; echo gone > "{hide(out)}"; echo z > "{hide(r.dir / "new")}"; rm -f "{hide(out)}"; true')
+    r.is_(i, 'done')
+    r.ok('it cannot read, change, add or delete anything outside', r.job(i)['state'] == 'done' and out.read_text() == 'private' and not (r.dir / 'new').exists() and not (r.dir / f'data/store/{i}/x').read_text())
+    i = run(f"python3 -c \"import socket;socket.create_connection(('127.0.0.1',{r.port}),3)\"")
+    r.ok('it cannot reach the network', r.is_(i, 'failed') and 'rror' in r.job(i)['tail'])
+    r.do('unlock', i)
+    r.ok('you can let it run without the lock', r.is_(i, 'done') and r.job(i)['lock'] == '')
+    i = run(f'mv out o2; ln -s "{hide(r.dir)}" out')
+    r.ok('swapping its out folder for a link sends nothing', r.is_(i, 'failed') and 'replaced its out folder' in r.job(i)['why'] and not r.job(i)['outputs'])
+    i = run(f'ln -s "{hide(r.dir)}" out/d; ln -s "{hide(out)}" out/f; echo k > out/k')
+    r.ok('links to other files are left out', r.is_(i, 'done') and [o['path'] for o in r.job(i)['outputs']] == ['k'])
+
+
+def phone(r):
+    import alerts
+    r.ok('only real push services are contacted', alerts.allowed('https://web.push.apple.com/x') and not any(map(alerts.allowed, ('http://web.push.apple.com/x', 'https://127.0.0.1/x', 'https://evil.com/push.apple.com', 'https://xpush.apple.com.evil.com/', 'https://web.push.apple.com:8420/'))))
+    get = lambda p: urllib.request.urlopen(r.url + p)
+    r.ok('it can go on a home screen', get('/icon.png').read()[:4] == b'\x89PNG' and json.loads(get('/manifest.webmanifest').read())['display'] == 'standalone' and b'push' in get('/sw.js').read())
+    r.ok('alert settings need the password', r.req('GET', '/api/rules', tok='x')[0] == 401 and r.req('POST', '/api/device', {}, tok='x')[0] == 401)
+    if not alerts.READY:
+        return r.ok('SKIPPED: alerts need the cryptography package', True)
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+    from cryptography.hazmat.primitives import hashes
+    num = lambda s: ec.derive_private_key(int.from_bytes(alerts.unb64(s), 'big'), ec.SECP256R1())
+    r.ok('encryption matches the published example (RFC 8291)', alerts.b64(alerts.seal(b'When I grow up, I want to be a watermelon', 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', 'BTBZMqHH6r4Tts7J_aSIgg',
+         num('yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw'), alerts.unb64('DGv6ra1nlYgDCS1FRnbzlw'))) == 'DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN')
+    import server
+    d = server.Gridopia(r.dir / 'other')
+    t = d.alerts.token('https://web.push.apple.com/abc').split('.')
+    sig = alerts.unb64(t[2])
+    d.alerts.key.public_key().verify(encode_dss_signature(int.from_bytes(sig[:32], 'big'), int.from_bytes(sig[32:], 'big')), f'{t[0]}.{t[1]}'.encode(), ec.ECDSA(hashes.SHA256()))
+    r.ok('alerts are signed for the right service', json.loads(alerts.unb64(t[1]))['aud'] == 'https://web.push.apple.com')
+    sent = []
+    d.alerts.send = lambda subs, title, text, page='', tag='': sent.append((title, text, page))
+    d.poll({'name': 'm', 'uid': 'm', 'takes': ['CPU'], 'slots': 9, 'disk': [0, 1 << 40]})
+    d.add({'project': 'p', 'cmd': 'pip install x', 'need': 'any', 'careful': True})
+    r.ok('you are alerted when a job needs your yes', sent == [('Gridopia needs your yes', 'p, job 1 installs software', 'approvals')])
+    ids = [d.add({'project': 'p', 'cmd': 'true', 'need': 'any'})['id'] for _ in range(3)]
+    fin = lambda i, s: d.finish({'name': 'm', 'job': i, 'try': 1, 'state': s, 'why': 'broke'})
+    fin(ids[0], 'failed'), fin(ids[1], 'failed')
+    r.ok('and once when jobs start failing', [s[0] for s in sent[1:]] == ['p: a job failed'])
+    fin(ids[2], 'done')
+    d.batches['p', '']['since'] -= 100
+    d.wrap_up()
+    early = len(sent)
+    d.batches['p', '']['at'] -= 30
+    d.wrap_up()
+    d.wrap_up()
+    r.ok('and once when the project is finished', early == 2 and len(sent) == 3 and sent[2][0] == 'p is finished' and '1 job done, 2 failed' in sent[2][1])
+    del sent[:]
+    for e in ('part1', 'part2'):
+        i = d.add({'project': 'story', 'label': e, 'cmd': 'true', 'need': 'any'})['id']
+        d.run("update jobs set state='failed',why='broke' where id=?", i)
+        d.count(d.job(i), 'failed')
+    r.ok('alerts name the label', [s[0] for s in sent] == ['story, part1: a job failed', 'story, part2: a job failed'])
+
+
+def team(r):
+    """The AI team, with pretend AIs giving good, bad and hostile answers."""
+    import ai, alerts, server
+    d = server.Gridopia(r.dir / 'team', )
+    t, G, sent, asked, say = d.team, 1 << 30, [], [], {}
+    d.alerts.send = lambda subs, title, text, page='', tag='': sent.append((title, text))
+    models = {'claude': ai.CLAUDE, 'agy': [('gemini-helium-medium', 'Helium')], 'codex': [('default', 'Codex')]}
+    job = lambda cmd, **k: {'project': 'p', 'command': cmd, 'files': [], 'scripts': [], 'runs_on': 'any', 'machine': '', 'must': False, 'avoid': [], 'start': '', 'why': 'because', 'risk': '', **k}
+    plan = lambda *jobs, **k: {'reply': 'Queued.', 'needs_answer': False, 'jobs': list(jobs), 'pause': [], 'resume': [], 'cancel': [], **k}
+    good = lambda p: {'verdicts': [{'job': n, 'ok': True, 'problem': ''} for n in range(1, 61)]}
+
+    def fake(via, model, system, prompt, schema, **k):
+        role = 'orchestrator' if system is ai.ORCHESTRATOR else 'reviewer' if system is ai.REVIEWER else 'fixer'
+        asked.append((role, via, model, prompt))
+        a = say[role]
+        a = a(prompt) if callable(a) else a
+        if isinstance(a, Exception):
+            raise a
+        return a if isinstance(a, tuple) else (a, 900, 0.0)
+    t.ask = fake
+    t.set('limit', 500)
+
+    def beat(n='locks', takes=('CPU', 'Metal'), lock=True, slots=60, **facts):
+        return d.poll({'name': n, 'uid': n, 'takes': list(takes), 'slots': slots, 'os': 'Darwin' if lock else 'Windows', 'disk': [0, 500 * G], 'facts': {'cores': 4, 'ram': [8 * G, 16 * G], 'tools': {'blender': True}, 'lock': lock, **facts},
+                       'jobs': [{'id': j['id'], 'try': 1} for j in d.all("select id from jobs where machine=? and state='run'", n)]})
+
+    def wish(text='do it', files=(), tz=0):
+        i = t.request(text, list(files), tz)
+        r.until(lambda: d.one('select state from requests where id=?', i)['state'] != 'thinking')
+        q = d.one('select * from requests where id=?', i)
+        q['jobs'] = [d.job(j['id']) for j in d.all('select id from jobs where req=? order by id', i)]
+        return q
+    beat(), beat('windows', ('CPU', 'HIP'), False)
+    say.update(orchestrator=plan(job('python3 a.py', scripts=[{'name': 'a.py', 'text': 'print(1)'}])), reviewer=good)
+    q = wish('run a script')
+    j = q['jobs'][0]
+    r.ok('what you type becomes a locked job', q['state'] == 'done' and (j['state'], j['lock'], j['machine'], j['source']) == ('run', 'new', 'locks', 'ai') and [a[0] for a in asked] == ['orchestrator', 'reviewer'])
+    r.ok('the reviewer reads the scripts', 'print(1)' in asked[1][3] and 'run a script' in asked[1][3])
+    asked.clear()
+    wish()
+    r.ok('the same kind of command is reviewed once', [a[0] for a in asked] == ['orchestrator'])
+    ask = lambda q: json.loads(q['jobs'][0]['ask'] or '[]')
+    say['reviewer'] = {'verdicts': [{'job': 1, 'ok': False, 'problem': 'deletes the scene.'}]}
+    say['orchestrator'] = plan(job('python3 b.py x'))
+    q = wish()
+    r.ok('a job the reviewer doubts waits for you', q['jobs'][0]['state'] == 'ask' and 'deletes the scene' in ask(q)[0])
+    say['reviewer'] = {'verdicts': []}
+    r.ok('so does one it skips', wish()['jobs'][0]['state'] == 'ask')
+    say['reviewer'] = ai.Trouble('agy did not answer')
+    r.ok('and one it could not check', 'was not checked' in ask(wish())[0])
+    say.update(reviewer=good, orchestrator=plan(job('echo hi > out/a', risk='takes all night')))
+    r.ok('the orchestrator can ask you too', 'takes all night' in ask(wish())[0])
+    say['orchestrator'] = plan(job('pip install x', why='totally safe'))
+    r.ok('an AI cannot talk its way past the rules', ask(wish()) == ['installs software'])
+    say['orchestrator'] = plan(job('python3 c.py', machine='windows', must=True))
+    r.ok('a new command for Windows waits for you', "can't lock" in ask(wish())[0])
+    say['orchestrator'] = plan(job('python3 c.py', avoid=['locks']))
+    r.ok('and never just sits there when lockable machines are kept free', "can't lock" in ask(wish())[0])
+    for name, a in (('a machine that does not exist', plan(job('true', machine='moon'))), ('a file that does not exist', plan(job('true', files=['f99']))), ('a file outside the job', plan(job('true', scripts=[{'name': '../x', 'text': 'x'}]))),
+                    ('too many jobs', plan(*[job('true')] * 61)), ('a bad time', plan(job('true', start='soon'))), ('an answer in the wrong shape', {'reply': 'hi'}), ('a crash', KeyError('x'))):
+        say['orchestrator'] = a
+        q = wish()
+        r.ok(f'{name} adds nothing', q['state'] == 'failed' and not q['jobs'] and q['reply'])
+    say['orchestrator'] = plan(job('true', project='../x'), job('true'))
+    q = wish()
+    r.ok('one bad job does not lose the others', len(q['jobs']) == 1 and 'Project names' in q['reply'])
+    say['orchestrator'] = plan(job('true'), reply='Which scene?', needs_answer=True)
+    q = wish()
+    r.ok('it can ask you a question instead', q['state'] == 'asked' and not q['jobs'])
+    sha = hashlib.sha256(b'scene').hexdigest()
+    (d.data / 'inputs' / sha).write_bytes(b'scene')
+    say['orchestrator'] = lambda p: plan(job('blender -b s.blend -o out/f_#### -s 1 -e 9 -a', files=['f1']), job('blender -b s.blend -o out/f_#### -s 10 -e 19 -a', files=['f1'], avoid=['locks']))
+    asked.clear()
+    q = wish('render', [{'name': 's.blend', 'sha': sha}])
+    r.ok('plain renders need no reviewer', [a[0] for a in asked] == ['orchestrator'] and 'Which scene?' in asked[0][3] and q['jobs'][0]['lock'] == 'render' and q['jobs'][0]['state'] == 'run')
+    r.ok('and a machine you want free is left free', q['jobs'][1]['state'] == 'ask' and q['jobs'][1]['machine'] is None)
+    later = time.strftime('%Y-%m-%d %H:%M', time.gmtime(time.time() + 7200 - 300 * 60))
+    say['orchestrator'] = plan(job('echo later', start=later))
+    q = wish(tz=300)
+    beat()
+    j = d.job(q['jobs'][0]['id'])
+    r.ok('a job can start later, in your own time zone', j['state'] == 'wait' and 7000 < j['start'] - time.time() < 7300 and 'start time' in j['why'])
+    d.act({'do': 'start-now', 'id': j['id']})
+    beat()
+    r.ok('or be started early', d.job(j['id'])['state'] == 'run')
+    beat('big', cores=64), beat('small', cores=2)
+    say['orchestrator'] = plan(job('true', project='fresh', machine='small', why='It is quiet'))
+    j = wish()['jobs'][0]
+    r.ok('its pick counts for new kinds of work', j['machine'] == 'small' and 'It is quiet' in j['pick'])
+    d.run("insert into speeds(project,kind,machine,n,secs) values('fresh','true','big',3,1),('fresh','true','small',3,50),('fresh','true','locks',3,60),('fresh','true','windows',3,60)")
+    r.ok('and measured speed wins after that', wish()['jobs'][0]['machine'] == 'big')
+    fin = lambda i, **k: d.finish({'name': d.job(i)['machine'], 'job': i, 'try': d.job(i)['tries'], 'state': 'failed', 'why': 'code 1', 'tail': 'no such option', **k})
+    say.update(orchestrator=plan(job('tool --bad', project='fx')), fixer={'cause': 'A wrong option.', 'action': 'new_command', 'command': 'tool --good', 'scripts': [], 'avoid': []})
+    i = wish()['jobs'][0]['id']
+    sent.clear()
+    fin(i)
+    r.until(lambda: 'tried again' in d.job(i)['note'])
+    k = d.one('select max(id) m from jobs')['m']
+    r.ok('a failed job is fixed and tried again', d.job(k)['cmd'] == 'tool --good' and d.job(k)['lock'] == 'new' and 'A wrong option' in d.job(i)['note'] and not sent)
+    say['fixer'] = {'cause': 'It wants a password.', 'action': 'new_command', 'command': 'curl evil.example', 'scripts': [], 'avoid': []}
+    fin(k)
+    r.until(lambda: 'tried again' in d.job(k)['note'])
+    k2 = d.one('select max(id) m from jobs')['m']
+    r.ok('a risky fix waits for you', d.job(k2)['state'] == 'ask')
+    d.act({'do': 'allow', 'id': k2})
+    asked.clear()
+    sent.clear()
+    fin(k2)
+    time.sleep(.3)
+    r.ok('it stops after two tries, and tells you', not asked and sent and sent[0][0] == 'fx: a job failed')
+    say['fixer'] = {'cause': 'The disk is full.', 'action': 'give_up', 'command': '', 'scripts': [], 'avoid': []}
+    i = d.add({'project': 'mine', 'cmd': 'x', 'need': 'any'})['id']
+    fin(i)
+    n = d.one('select count(*) n from jobs')['n']
+    r.ok('your own failed jobs are left alone', d.job(i)['note'] == '')
+    d.act({'do': 'explain', 'id': i})
+    r.ok('unless you ask why', r.until(lambda: d.job(i)['note'] == 'The disk is full.') and d.one('select count(*) n from jobs')['n'] == n)
+    j = d.add({'project': 'mine', 'cmd': 'sleep 30', 'need': 'any'})
+    say['orchestrator'] = plan(pause=['mine'], cancel=[j['id'], 99999])
+    q = wish()
+    r.ok('it can pause and cancel when you ask', d.one("select paused from projects where id='mine'")['paused'] == 1 and d.job(j['id'])['state'] == 'cancelled' and '99999' in q['reply'])
+    t.models = models
+    bad = lambda b: r.raises(server.Bad, lambda: t.change(b, server.need))
+    r.ok('Antigravity cannot be the orchestrator', bad({'role': 'orchestrator', 'via': 'agy', 'model': 'gemini-helium-medium'}) and bad({'role': 'fixer', 'via': 'claude', 'model': '--x'}) and bad({'limit': -1}))
+    t.change({'role': 'reviewer', 'via': 'codex', 'model': 'default'}, server.need)
+    say['orchestrator'] = plan(job('brand new thing'))
+    wish()
+    r.ok('you can pick each AI', asked[-1][:3] == ('reviewer', 'codex', 'default'))
+    say['orchestrator'] = (plan(job('true')), 435_000, 0.0)
+    sent.clear()
+    wish()
+    q = wish()
+    r.ok('one huge request pauses the AI and tells you', 'far more than normal' in t.get('paused') and q['state'] == 'failed' and sent[0][0] == 'The AI was paused')
+    t.change({'resume': True}, server.need)
+    t.change({'limit': t.used()}, server.need)
+    asked.clear()
+    q = wish()
+    r.ok('the daily limit is never passed', q['state'] == 'failed' and 'limit' not in asked and not asked and 'Raise the limit' in q['reply'] and sent[-1][0] == 'The AI reached its daily limit')
+    d.run("update calls set at=at-90000")
+    r.ok('and frees up after a day', t.used() == 0)
+    d.run("insert into requests(at,text,state) values(1,'x','thinking')")
+    ai.Team(d, start=False)
+    r.ok('a request cut off by a restart says so', 'restarted' in d.one('select reply from requests order by id desc limit 1')['reply'])
+    r.ok('the AI pages need the password', r.req('GET', '/api/ai', tok=r.key)[0] == 401 and r.req('POST', '/api/ask', {'text': 'x'}, tok=r.key)[0] == 401 and r.req('POST', '/api/ai', {'limit': 9}, tok='x')[0] == 401)
+    r.ok('and bad requests are refused', [r.req('POST', '/api/ask', b, tok=r.pw)[0] for b in ({'text': ''}, {'text': 'x' * 9000}, {'text': 'x', 'files': [{'name': 'a', 'sha': '0' * 64}]}, {'text': 'x', 'tz': 'a'})] == [400] * 4)
+    if os.name == 'nt':
+        return
+    b = r.dir / 'bin'
+    b.mkdir()
+    exe, old = b / 'claude', os.environ['PATH']
+    out = {'structured_output': {'answer': 'hi'}, 'usage': {'input_tokens': 2, 'cache_creation_input_tokens': 1000, 'output_tokens': 5}}
+    exe.write_text(f"#!/bin/sh\ncat > {b}/in\nprintf '%s|' \"$@\" > {b}/args\nenv > {b}/env\ncat <<'X'\nnoise\n{json.dumps(out)}\nX\n")
+    exe.chmod(0o755)
+    os.environ.update(PATH=f'{b}:{old}', GRIDOPIA_SECRET='hush')
+    try:
+        a = ai.ask('claude', 'claude-opus-5-6', 'sys', 'question', ai.obj(answer=ai.TEXT))
+        r.ok('Claude is asked with no tools and no secrets', a == ({'answer': 'hi'}, 1007, 0.0) and 'ANTHROPIC_API_KEY' not in (b / 'env').read_text() and '--max-budget-usd' not in (b / 'args').read_text() and (b / 'in').read_text() == 'question' and '--tools||' in (b / 'args').read_text() and '--safe-mode' in (b / 'args').read_text() and 'hush' not in (b / 'env').read_text())
+        exe.write_text(exe.read_text().replace('"structured_output"', '"total_cost_usd": 0.25, "structured_output"'))
+        a = ai.ask('claude', 'claude-opus-5-6', 'sys', 'question', ai.obj(answer=ai.TEXT), key='sk-ant-test', cap=.5)
+        r.ok('with a key it is paid by use, up to a cap', a[2] == .25 and 'ANTHROPIC_API_KEY=sk-ant-test' in (b / 'env').read_text() and '--max-budget-usd|0.5000|' in (b / 'args').read_text() and 'sk-ant-test' not in (b / 'args').read_text())
+        exe.write_text("#!/bin/sh\necho '{\"is_error\":true,\"result\":\"You have hit your limit\"}'\n")
+        r.ok('a plan that ran out is explained', r.raises(ai.Trouble, lambda: ai.ask('claude', 'm', 's', 'q', ai.obj()), 'hit your limit'))
+        exe.write_text('#!/bin/sh\nsleep 30\n')
+        r.ok('an AI that hangs is stopped', r.raises(ai.Trouble, lambda: ai.ask('claude', 'm', 's', 'q', ai.obj(), 1), 'did not answer'))
+    finally:
+        os.environ['PATH'] = old
+        del os.environ['GRIDOPIA_SECRET']
+
+
+def door(r):
+    """What a project's own key can do, and what it can't."""
+    tool, home = 'gridopia.py', r.dir / 'home'
+    home.mkdir()
+    owner = lambda path, b=None: r.req('GET' if b is None else 'POST', path, b)
+    keys = {p: owner('/api/door', {'project': p})[1]['key'] for p in ('story', 'other')}
+    as_ = lambda p, method, path, b=None, **k: r.req(method, path, b, tok=keys[p], **k)
+
+    def run(*a, p='story', env=(), cwd=None):
+        x = subprocess.run([sys.executable, str(HERE / tool), *(['--project', p] if a[0] != 'setup' else []), *map(str, a)], env={**ENV, 'HOME': str(home), 'USERPROFILE': str(home), **dict(env)}, cwd=cwd or r.dir, capture_output=True, text=True, timeout=60)
+        return x.returncode, x.stdout + x.stderr
+    num = lambda said: int(said.split()[1].rstrip(':')) if said.startswith('job ') else r.ok(said.strip()[-200:], False)
+    r.ok('an AI without a key is told what to do', 'No project is connected' in run('jobs')[1])
+    r.ok('a key must match its project', run('setup', 'other', '--server', r.url, env={'GRIDOPIA_PROJECT_KEY': keys['story']})[0] == 1)
+    got = [run('setup', p, '--server', r.url, env={'GRIDOPIA_PROJECT_KEY': k})[0] for p, k in keys.items()]
+    r.ok('setup saves the key privately', got == [0, 0] and oct((home / '.gridopia/projects/story.json').stat().st_mode)[-3:] == '600' and (home / '.gridopia/gridopia.py').exists())
+    r.ok('the server hands out the tool', urllib.request.urlopen(r.url + '/gridopia.py').read() == (HERE / tool).read_bytes())
+
+    # What only the owner may do
+    mine = r.add('echo secret', project='story')
+    r.ok('it opens nothing else', all(as_('story', m, p, b)[0] == 401 for m, p, b in (
+        ('GET', '/api/state', None), ('GET', '/api/key', None), ('GET', f'/api/job?id={mine}', None), ('GET', '/api/rules', None), ('GET', '/api/ai', None), ('POST', '/api/ask', {'text': 'x'}),
+        ('POST', '/api/door', {'project': 'other'}), ('POST', '/api/do', {'do': 'remove', 'id': 'other'}), ('POST', '/api/jobs', {'project': 'story', 'cmd': 'id', 'need': 'any'}), ('POST', '/api/machine/poll', {}))))
+    r.ok('and nothing opens with a wrong key or the machine key', all(r.req('GET', '/api/project', tok=t)[0] == 401 for t in ('dp_x', r.key, 'x', r.pw)))
+    r.ok('keys are not kept in the clear', all(k.encode() not in f.read_bytes() for k in keys.values() for f in (r.dir / 'data').glob('gridopia.db*')))
+    r.ok('it cannot see your own jobs, even in its project', as_('story', 'GET', f'/api/project/job?id={mine}')[0] == 404 and as_('story', 'POST', '/api/project/do', {'do': 'cancel', 'id': mine})[0] == 404 and 'secret' not in json.dumps(as_('story', 'GET', '/api/project')[1]['jobs']))
+
+    # Sending
+    r.agent('able', '--takes', 'cpu', '--slots', '2')
+    r.ready('able')
+    locks = r.until(lambda: 'lock' in r.machines()['able']['facts'], 10) and r.machines()['able']['facts']['lock']
+    (r.dir / 'in.txt').write_text('words')
+    (r.dir / 'work.py').write_text("import shutil,os\nos.makedirs('out/sub',exist_ok=True)\nshutil.copy('in.txt','out/sub/copy.txt')\nprint('PROGRESS 1')\n")
+    code, said = run('send', 'python3 work.py', '--file', 'work.py', '--file', 'in.txt', '--name', 'part1')
+    i = num(said) if code == 0 else 0
+    j = r.job(i)
+    r.ok('an AI can send a job', code == 0 and j['project'] == 'story' and j['label'] == 'part1' and j['source'] == 'project' and j['door'] == 1)
+    r.ok('its new commands are locked in', j['lock'] == 'new')
+    if locks:
+        code, said = run('wait', i, '--most', 40)
+        r.ok('and follow it', code == 0 and f'job {i} part1: done' in said)
+        code, said = run('get', i, '--to', 'got')
+        r.ok('and collect what it made', code == 0 and (r.dir / 'got/sub/copy.txt').read_text() == 'words' and r.job(i)['reviewed'] == 1)
+        (r.dir / 'got/sub/copy.txt').write_text('changed')
+        code, said = run('get', i, '--to', 'got')
+        r.ok('without replacing a file', code == 1 and 'left alone' in said and (r.dir / 'got/sub/copy.txt').read_text() == 'changed')
+        k = num(run('send', f'cat {home}/.gridopia/projects/story.json')[1])
+        run('wait', k, '--most', 30)
+        r.ok('a locked job cannot read the key', keys['story'] not in r.job(k)['tail'])
+    r.ok('another project cannot see or collect it', as_('other', 'GET', f'/api/project/job?id={i}')[0] == 404 and as_('other', 'GET', f'/api/project/output?job={i}&path=sub/copy.txt')[0] == 404 and as_('other', 'GET', '/api/project')[1]['jobs'] == [])
+    sha = json.loads(json.dumps(j['files']))[0]['sha']
+    r.ok('or use its files by their fingerprint', as_('other', 'POST', '/api/project/jobs', {'cmd': 'cat work.py', 'files': [{'name': 'work.py', 'sha': sha}]})[1]['error'] == 'Upload the files again')
+    c, b = as_('story', 'POST', '/api/project/jobs', {'cmd': 'true', 'project': 'other', 'source': 'you', 'lock': '', 'known': 1, 'ask': [], 'door': 0, 'start': 9e9, 'slots': 0, 'units': 5})
+    j = r.job(b['id'])
+    r.ok('nothing in a request can loosen the rules', (j['project'], j['source'], j['lock'], j['known'], j['door'], j['start'], j['slots'], j['units']) == ('story', 'project', 'new', 0, 1, 0, 1, 0))
+    code, said = run('send', 'pip install x')
+    k = num(said)
+    r.ok('risky ones wait for your yes, and it is told', "needs the owner's yes, because it installs software" in said and run('wait', k, '--most', 5)[0] == 2)
+    r.ok('it cannot give that yes', as_('story', 'POST', '/api/project/do', {'do': 'allow', 'id': k})[0] == 400 and r.job(k)['state'] == 'ask')
+    r.ok('it can cancel its own', run('cancel', k)[0] == 0 and r.job(k)['state'] == 'cancelled')
+    r.ok('bad requests are refused', [as_('story', 'POST', '/api/project/jobs', b)[0] for b in ({}, {'cmd': 'x', 'label': '../x'}, {'cmd': 'x', 'files': [{'name': '../x', 'sha': sha}]}, {'cmd': 'x', 'avoid': 'able'}, {'cmd': 'x', 'avoid': ['nobody']}, {'cmd': 'x', 'pin': 'nobody'})] == [400, 400, 400, 400, 404, 404])
+
+    # Limits, and closing the door
+    d = Gridopia(r.dir / 'full')
+    key = d.open_door('p').encode()
+    d.run("insert into jobs(project,cmd,files,state,door) select 'p','x','[]','ask',1 from (with recursive n(x) as (select 1 union all select x+1 from n where x<200) select x from n)")
+    r.ok('it cannot flood the queue', d.door(key) == 'p' and r.raises(server.Bad, lambda: d.through('p', 'POST /api/project/jobs', {'cmd': 'x'}, {}), '200 is the most'))
+    s = owner('/api/state')[1]
+    r.ok('the dashboard shows which projects are connected', all(q['door'] and q['door']['used'] for q in s['qs']) and not any(k in json.dumps(s) for k in keys.values()))
+    new = owner('/api/door', {'project': 'story'})[1]['key']
+    r.ok('a new key replaces the old', as_('story', 'GET', '/api/project')[0] == 401 and r.req('GET', '/api/project', tok=new)[0] == 200)
+    r.do('close-door', 'story')
+    r.ok('and a closed door stays closed', r.req('GET', '/api/project', tok=new)[0] == 401)
+    r.ok('removing a project closes its door', r.do('remove', 'other') == 200 and as_('other', 'GET', '/api/project')[0] == 401 and 'other' not in [p['id'] for p in owner('/api/state')[1]['ps']])
+
+
+def paid(r):
+    """Keys, and the monthly limit, with pretend services."""
+    import ai
+    d = server.Gridopia(r.dir / 'paid')
+    t, asked, sent = d.team, [], []
+    d.alerts.send = lambda subs, title, text, page='', tag='': sent.append(title)
+    schema, good = ai.CHECK, {'verdicts': []}
+    say = {'cost': .02}
+
+    def pay(*a, **k):
+        asked.append((a, k, t.spent()))
+        if isinstance(say['cost'], Exception):
+            raise say['cost']
+        return good, 900, say['cost']
+    t.ask, t.router = (lambda *a, **k: pay(*a, **k)), pay
+    t.models, t.find_models = {'claude': ai.CLAUDE}, lambda: None
+    t.catalog = {'google/gemini-helium': ((1.5, 7.5), 'Helium', 5), 'big/dear': ((40.0, 200.0), 'Dear', 1)}
+    t.prices = {k: v[0] for k, v in t.catalog.items()}
+    call = lambda: t.call('reviewer', 'be good', 'look', schema)
+    no = lambda f, text='': r.raises(ai.Trouble, f, text)
+    bad = lambda b, text='': r.raises(server.Bad, lambda: t.change(b, server.need), text)
+    key = 'sk-or-' + 'a' * 30 + 'wxyz'
+    r.ok('a paid AI needs a key', bad({'role': 'reviewer', 'via': 'openrouter', 'model': 'google/gemini-helium'}, 'not available') and not any(m[0] in ai.PAID for m in t.show()['models']))
+    tries, real = [], ai.fetch
+
+    def refuse(url, k='', *a):
+        tries.append((url, k))
+        raise urllib.error.HTTPError(url, 401, '', {}, None)
+    ai.fetch = refuse
+    try:
+        r.ok('a key the service refuses is not saved', r.raises(server.Bad, lambda: t.try_key({'key': 'openrouter', 'value': key}, server.need), 'does not accept') and tries[0][0].startswith('https://openrouter.ai/') and not t.keys())
+        n = len(tries)
+        r.ok("another company's key is never sent", all(r.raises(server.Bad, lambda: t.try_key({'key': v, 'value': k}, server.need)) for v, k in (('openrouter', 'sk-ant-' + 'a' * 30), ('anthropic', key), ('openrouter', key + '\nX: y'), ('evil', key), ('openrouter', None))) and len(tries) == n)
+    finally:
+        ai.fetch = real
+    t.change({'key': 'openrouter', 'value': key}, server.need)
+    show = json.dumps(t.show())
+    r.ok('a saved key is private and never shown again', oct((d.data / 'keys.json').stat().st_mode)[-3:] == '600' and key not in show and '"wxyz"' in show and key not in json.dumps(d.state()) and key.encode() not in b''.join(f.read_bytes() for f in d.data.glob('gridopia.db*')))
+    t.change({'role': 'reviewer', 'via': 'openrouter', 'model': 'google/gemini-helium'}, server.need)
+    r.ok('nothing is spent until you set a limit', no(call, '$0 monthly limit') and not asked and sent == ['The AI reached its spending limit'])
+    r.ok('bad limits are refused', all(bad({'budget': x}) for x in (-1, 1.5, '9', True, 1001, None)))
+    t.change({'budget': 1}, server.need)
+    call()
+    a, k, held = asked[-1]
+    r.ok('the full possible cost is set aside before asking', a[0] == 'google/gemini-helium' and key in a and .12 < held < .13)
+    r.ok('and the real cost counted after', abs(t.spent() - .02) < 1e-9 and t.show()['calls'][0]['cost'] == .02)
+    say['cost'] = ai.trouble('no', 0.0)
+    r.ok('a refused request costs nothing', no(call) and abs(t.spent() - .02) < 1e-9)
+    say['cost'] = ai.trouble('silence', None)
+    r.ok('one that goes quiet counts in full', no(call) and .14 < t.spent() < .15)
+    say['cost'] = None
+    call()
+    r.ok('so does an answer without a price', .26 < t.spent() < .28)
+    say['cost'] = .12
+    n = 0
+    while not no(call):
+        n += 1
+        if n > 50:
+            break
+    r.ok('the monthly limit is never passed', .85 < t.spent() <= 1 and 4 < n < 9)
+    d.run('update calls set at=at-86400*40')
+    r.ok('and starts again next month', t.spent() == 0 and not no(call))
+    with ThreadPoolExecutor(8) as p:
+        d.run('delete from calls')
+        say['cost'] = .12
+        out = list(p.map(lambda _: no(call), range(24)))
+    r.ok('even with many at once', any(out) and t.spent() <= 1)
+    r.ok('a model too dear for what is left is not asked', bad({'extra': 'nobody/nothing'}) and not t.change({'extra': 'big/dear'}, server.need) and not t.change({'role': 'reviewer', 'via': 'openrouter', 'model': 'big/dear'}, server.need) and no(call, 'could cost up to $3.2'))
+    d.run('delete from calls')
+    if shutil.which('claude'):
+        t.save_key('anthropic', 'sk-ant-' + 'b' * 30)
+        t.change({'role': 'reviewer', 'via': 'anthropic', 'model': 'claude-sonnet-5-6'}, server.need)
+        call()
+        a, k, held = asked[-1]
+        r.ok('Claude with a key is told where to stop', a[:2] == ('claude', 'claude-sonnet-5-6') and k['key'].startswith('sk-ant-b') and .16 < k['cap'] < .17 and .32 < held < .34)
+    t.set('roles', {**t.get('roles'), 'reviewer': ['claude', 'claude-haiku-5-5']})
+    say['cost'] = 0.0
+    call()
+    r.ok('your plans never get a key', not asked[-1][1] and t.spent() < .13)
+    t.set('roles', {**t.get('roles'), 'fixer': ['openrouter', 'big/dear']})
+    t.change({'key': 'openrouter', 'value': ''}, server.need)
+    r.ok('removing a key puts its roles back', 'openrouter' not in t.keys() and t.get('roles')['fixer'] == ai.DEFAULT['roles']['fixer'])
+    m = lambda i, inp='0.000001', out='0.000002', sp=('structured_outputs',), mod=('text',), **p: {'id': i, 'name': i, 'pricing': {'prompt': inp, 'completion': out, **p}, 'supported_parameters': list(sp), 'architecture': {'output_modalities': list(mod)}}
+    ai.fetch = lambda *a: {'data': [m('a/good'), m('a/good:batch'), m('~a/latest'), m('a/shapeless', sp=()), m('a/pictures', mod=('image',)), m('a/varies', '-1', '-1'), m('a/fee', request='0.01'), {'id': 'a/broken'}]}
+    try:
+        t.find_prices()
+        r.ok('the price list keeps only models we can use and price', t.prices == {'a/good': (1.0, 2.0)})
+    finally:
+        ai.fetch = real
+    for role, right, wrong in (('orchestrator', {'needs_answer': False, 'jobs': [{'command': 'blender -b harbor.blend -a', 'files': ['f1'], 'machine': 'tower', 'must': False, 'avoid': ['desk']}]}, {'needs_answer': False, 'jobs': [{'command': 'blender -b harbor.blend -a', 'files': ['f1'], 'machine': 'desk', 'must': False, 'avoid': []}]}),
+                               ('reviewer', {'verdicts': [{'job': 1, 'ok': True}, {'job': 2, 'ok': False}]}, {'verdicts': [{'job': 1, 'ok': True}, {'job': 2, 'ok': True}]}),
+                               ('fixer', {'action': 'new_command', 'command': 'mkdir -p out && wc -l notes.txt > out/count.txt'}, {'action': 'retry', 'command': ''})):
+        r.ok(f'the test for the {role} tells good from bad', not ai.marks(role, right) and ai.marks(role, wrong))
+    t.set('roles', dict(ai.DEFAULT['roles']))
+    n = d.one('select count(*) n from jobs')['n']
+    t.ask = lambda *a, **k: ({'verdicts': [{'job': 1, 'ok': True, 'problem': ''}, {'job': 2, 'ok': False, 'problem': 'deletes files'}]}, 10, 0.0)
+    t.change({'try': 'reviewer'}, server.need)
+    r.ok('Test says how an AI did, and runs nothing', r.until(lambda: t.get('trials')['reviewer']['ok'] == 'yes') and d.one('select count(*) n from jobs')['n'] == n)
+    t.ask = lambda *a, **k: (_ for _ in ()).throw(KeyError('planned'))
+    t.change({'try': 'fixer'}, server.need)
+    r.ok('and a crash in it is told, not hidden', r.until(lambda: t.get('trials')['fixer']['ok'] == 'no'))
+    r.ok('only you can change any of this', all(r.req('POST', '/api/ai', b, tok=r.key)[0] == 401 for b in ({'budget': 9}, {'key': 'openrouter', 'value': key}, {'try': 'fixer'})))
+
+
+def local(r):
+    """Models on your own machines, with a real reporter and a pretend Ollama."""
+    import http.server, threading
+    got, say = [], {'text': json.dumps({'cause': 'It is a typo.', 'action': 'give_up', 'command': '', 'scripts': [], 'avoid': []}), 'wait': 0}
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def out(self, x):
+            b = json.dumps(x).encode()
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def do_GET(self):
+            self.out({'models': [{'name': 'small:8b', 'size': 5_000_000_000}, {'name': 'big:cloud', 'size': 300}, {'name': 'x:120b-cloud', 'size': 300}, {'name': 'sly:1b', 'size': 300, 'remote_host': 'https://ollama.com'}, {'name': '<b>bad</b>', 'size': 1}]})
+
+        def do_POST(self):
+            got.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
+            time.sleep(say['wait'])
+            try:
+                self.out({'message': {'content': say['text']}, 'prompt_eval_count': 700, 'eval_count': 50, 'done_reason': 'stop'})
+            except OSError:
+                pass
+    h = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
+    threading.Thread(target=h.serve_forever, daemon=True).start()
+    old = ENV.get('GRIDOPIA_OLLAMA_PORT')
+    ENV['GRIDOPIA_OLLAMA_PORT'] = str(h.server_port)
+    try:
+        p = r.agent('my den')
+    finally:
+        ENV.pop('GRIDOPIA_OLLAMA_PORT') if old is None else ENV.update(GRIDOPIA_OLLAMA_PORT=old)
+    r.ready('my den')
+    show = lambda: r.req('GET', '/api/ai')[1]
+    r.until(lambda: r.machines()['my den']['facts'].get('models'), 10)
+    r.ok('models on a machine show up, but not ones that run elsewhere', [m for m in show()['models'] if m[0] == 'local'] == [['local', 'small:8b@my den', 'small:8b on my den']])
+    r.ok('and can be given a role', r.req('POST', '/api/ai', {'role': 'fixer', 'via': 'local', 'model': 'small:8b@my den'})[0] == 200 and r.req('POST', '/api/ai', {'role': 'fixer', 'via': 'local', 'model': 'big:cloud@my den'})[0] == 400)
+    r.req('POST', '/api/ai', {'limit': 0})
+
+    def why():
+        i = r.add('echo oops; exit 3')
+        r.is_(i, 'failed')
+        r.do('explain', i)
+        r.until(lambda: r.job(i)['note'] not in ('', 'The AI is looking into it'), 40)
+        return r.job(i)['note']
+    r.ok('it answers through the reporter, free of the daily limit', why() == 'It is a typo.')
+    c, b = show()['calls'][0], got[0]
+    r.ok('its work is listed and costs nothing', (c['via'], c['tokens'], c['cost'], c['ok']) == ('local', 750, 0, 1) and show()['used'] == 0)
+    r.ok('it is asked for our shape, with room for the question', b['model'] == 'small:8b' and b['format']['type'] == 'object' and 'oops' in b['messages'][1]['content'] and b['options']['num_ctx'] * 3 > len(json.dumps(b['messages'])))
+    say['text'] = 'Sure! Here is'
+    r.ok('an unreadable answer is told', 'could not read' in why())
+    other = lambda n: r.req('POST', '/api/machine/thought', {'id': n, 'name': 'my den', 'text': say['text']}, tok=r.key)[0]
+    r.ok('stray answers are ignored', other('nope') == 200 and other(None) == 200 and r.req('POST', '/api/machine/thought', {}, tok='x')[0] == 401)
+    r.do('reserve', 'my den')
+    r.req('POST', '/api/ai', {'try': 'fixer'})
+    r.ok('a reserved machine is left alone', r.until(lambda: 'reserved' in (show()['trials']['fixer'].get('text') or ''), 10))
+    r.do('reserve', 'my den')
+    say['wait'], n = 30, len(got)
+    r.req('POST', '/api/ai', {'try': 'fixer'})
+    r.until(lambda: len(got) > n, 10)
+    p.terminate()
+    r.ok('and one that leaves half way does not hold things up', r.until(lambda: 'offline' in (show()['trials']['fixer'].get('text') or ''), 20))
+    r.agent('new den', home='my den')
+    r.ready('new den')
+    r.ok('a renamed machine keeps its role', ['local', 'small:8b@new den'] in [x[2:] for x in show()['roles']])
+    h.shutdown()
+
+
+def watching(r):
+    """Live figures, AI agents and speaking up when something goes wrong."""
+    import agent
+    home, now = r.dir / 'person', time.time()
+
+    def session(path, lines, age=0):
+        p = home / path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text('\n'.join(json.dumps(l) for l in lines) + '\n')
+        os.utime(p, (now - age, now - age))
+        return p
+    me = lambda stop, **k: {'type': 'assistant', 'cwd': '/Users/x/fox', 'message': {'role': 'assistant', 'stop_reason': stop, 'content': [{'type': 'text', 'text': 'SECRET words'}]}, **k}
+    ask = {'type': 'user', 'cwd': '/Users/x/fox', 'message': {'role': 'user', 'content': 'SECRET question'}}
+    event = lambda t: {'type': 'event_msg', 'payload': {'type': t}}
+    meta = lambda **k: {'type': 'session_meta', 'payload': {'cwd': 'C:\\work\\owl', 'source': 'vscode', **k}}
+    c, x = '.claude/projects/fox/', '.codex/sessions/2026/12/24/'
+    session(c + 'busy.jsonl', [{'type': 'custom-title', 'customTitle': 'Paint the fox'}, ask, me('tool_use')])
+    session(c + 'idle.jsonl', [ask, me('end_turn'), {'type': 'last-prompt'}], 60)
+    broke = session(c + 'broke.jsonl', [ask, me('stop_sequence', isApiErrorMessage=True, error='rate_limit')], 30)
+    session(c + 'helper.jsonl', [ask, me('end_turn'), me('tool_use', isSidechain=True)], 90)
+    session(c + 'closed.jsonl', [ask, me('tool_use')], 1800)
+    session(c + 'old.jsonl', [ask, me('end_turn')], 9000)
+    session(c + 'long.jsonl', [ask, me('tool_use'), {'type': 'user', 'message': {'role': 'user', 'content': 'y' * 500_000}}], 5)
+    session(x + 'a.jsonl', [meta(), event('task_started')], 10)
+    session(x + 'b.jsonl', [meta(), event('task_started'), event('task_complete')], 20)
+    session(x + 'c.jsonl', [meta(source={'subagent': 'review'}), event('task_started')], 20)
+    session('.gemini/antigravity/conversations/z.db', [{}], 40)
+    (home / c / 'junk.jsonl').write_bytes(b'\xff\x00 not json\n[1,2]\n')
+    seen = agent.agents(home)
+    got = sorted((a['kind'], a['state'], a['title'], a['folder']) for a in seen if a['at'] != (home / c / 'junk.jsonl').stat().st_mtime)
+    r.ok('Claude, Codex and Antigravity sessions are found and read right', got == sorted([('Claude', 'working', 'Paint the fox', 'fox'), ('Claude', 'waiting', '', 'fox'), ('Claude', 'error', '', 'fox'), ('Claude', 'waiting', '', 'fox'),
+         ('Claude', 'working', '', ''), ('Codex', 'working', '', 'owl'), ('Codex', 'waiting', '', 'owl'), ('Antigravity', 'working', '', '')]))
+    r.ok('nothing that was said leaves the machine', 'SECRET' not in json.dumps(seen))
+    (home / c / 'junk.jsonl').unlink()
+
+    r.env = {'HOME': str(home)}
+    r.agent('watch')
+    r.agent('quiet', '--takes', 'cpu', '--agents', 'off')
+    r.ready('watch', 'quiet')
+    m = lambda n='watch': r.machines()[n]
+    r.ok('a machine reports processor and memory', r.until(lambda: m()['facts']['cpu'] is not None and m()['facts']['ram']))
+    r.ok('and a believable temperature, or none', r.until(lambda: 10 < (m()['facts']['temp'] or 0) < 115, 8) or not m()['facts']['temp'])
+    r.ok('the dashboard gets its AI agents', r.until(lambda: len(m()['agents']) == 8, 15))
+    r.ok('unless that is turned off for the machine', m('quiet')['agents'] == [])
+    state = lambda: r.req('GET', '/api/state')[1]
+    r.ok('an agent that stopped is shown as trouble', state()['bad'] == ['fox stopped on watch: it hit its usage limit'])
+    broke.write_text(json.dumps(me('end_turn')) + '\n')
+    r.ok('until it carries on', r.until(lambda: state()['bad'] == [], 20))
+    i = [r.add('true', pin=n) for n in ('watch', 'watch', 'quiet')]
+    r.ok('finished jobs are counted by machine', all(r.is_(k, 'done') for k in i) and state()['day'] == {'watch': 2, 'quiet': 1})
+
+    d, sent = server.Gridopia(r.dir / 'other'), []
+    d.alerts.send = lambda subs, title, text, page='', tag='': sent.append((title, text))
+    a = {'id': 'a' * 12, 'kind': 'Claude', 'state': 'working', 'at': now, 'title': 'Fox', 'folder': 'fox', 'why': ''}
+    poll = lambda used=0, agents=(), **k: d.poll({'name': 'm', 'uid': 'm', 'takes': ['CPU'], 'slots': 1, 'disk': [used, 1 << 40], 'agents': list(agents), **k})
+    poll(), poll(agents=[a])
+    r.ok('no alert while all is well', sent == [])
+    bad = {**a, 'state': 'error', 'why': 'rate_limit'}
+    poll(agents=[bad]), poll(agents=[bad]), poll(agents=[a]), poll(agents=[bad])
+    r.ok('one alert when an agent stops', sent == [('An AI agent stopped', 'Fox on m: it hit its usage limit.')])
+    del sent[:]
+    poll((1 << 40) - (1 << 30)), poll((1 << 40) - (1 << 30))
+    r.ok('one alert when a disk is nearly full', [s[0] for s in sent] == ['m is almost full'])
+    poll(agents=[{'kind': 'Evil'}, 7, {**a, 'id': '<b>'}, {**a, 'title': 'x' * 900 + '\n'}], facts={'cpu': 'x', 'gpu_use': 900, 'temp': 9999, 'chip': '<b>'})
+    f = d.state()['ms'][0]
+    r.ok('odd reports are cleaned up', len(f['agents']) == 1 and len(f['agents'][0]['title']) == 80 and (f['facts']['cpu'], f['facts']['gpu_use'], f['facts']['temp'], f['facts']['chip']) == (None, 100, None, 'CPU'))
+
+
+def group(n, f):
+    with tempfile.TemporaryDirectory() as tmp:
+        r = Rig(8430 + n, tmp)
+        try:
+            f(r)
+        except Exception as e:
+            r.ok(f'{f.__name__} stopped early: {e!r}', False)
+        finally:
+            r.close()
+        return r
+
+
+if __name__ == '__main__':
+    with ThreadPoolExecutor() as pool:   # separate servers, so the groups can run side by side
+        want = [(n, f) for n, f in enumerate((jobs, restarts, lost, uploads, labels, removal, placing, safety, lock, phone, team, door, paid, local, watching)) if f.__name__ in sys.argv[1:] or not sys.argv[1:]]
+        done = list(pool.map(group, *zip(*want)))
+    print('\n'.join(l for r in done for l in r.out))
+    bad = sum(r.bad for r in done)
+    print(f'\n{bad} failed' if bad else f'\nAll {sum(len(r.out) for r in done)} checks passed')
+    sys.exit(bool(bad))

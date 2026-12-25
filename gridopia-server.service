@@ -1,0 +1,19 @@
+# Starts the Gridopia server when a Linux computer boots. Change the user and folder to yours.
+[Unit]
+Description=Gridopia job server
+After=network-online.target tailscaled.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=you
+WorkingDirectory=/home/you/gridopia
+Environment=PATH=/home/you/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 -u server.py --tailscale
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
