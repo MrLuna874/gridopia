@@ -480,6 +480,38 @@ class Progress:
             self.p = float(m[1]) / 100
 
 
+def copy(a, b):
+    """Copy a file and return its fingerprint."""
+    h = hashlib.sha256()
+    with open(a, 'rb') as i, open(b, 'wb') as o:
+        while c := i.read(1 << 20):
+            o.write(c)
+            h.update(c)
+    return h.hexdigest()
+
+
+def keep_file(src, kept):
+    """Remember a big input for two days, since the next piece of the same scene needs it too. Never fills up the disk."""
+    try:
+        size = src.stat().st_size
+        if size < 1 << 20:
+            return
+        kept.parent.mkdir(exist_ok=True)
+        have = sorted(((p.stat().st_mtime, p.stat().st_size, p) for p in kept.parent.iterdir()), reverse=True)
+        room = 10 << 30
+        for at, n, p in have:   # newest first
+            room -= n
+            if time.time() - at > 2 * 86400 or room < size:
+                p.unlink(missing_ok=True)
+        if shutil.disk_usage(kept.parent).free < size + (5 << 30):
+            return
+        tmp = kept.with_name(uuid.uuid4().hex)
+        copy(src, tmp)
+        os.replace(tmp, kept)
+    except OSError:
+        pass   # it only saves time
+
+
 class Job(threading.Thread):
     def __init__(self, cfg, work, spec):
         super().__init__(daemon=True)
@@ -541,6 +573,13 @@ class Job(threading.Thread):
     def fetch(self, f):
         dest = self.dir / f['name']
         dest.parent.mkdir(parents=True, exist_ok=True)
+        kept = self.dir.parent.parent / 'files' / f['sha']
+        try:
+            if copy(kept, dest) == f['sha']:
+                os.utime(kept)
+                return
+        except OSError:
+            pass
         h = hashlib.sha256()
         with call(self.cfg, 'GET', '/api/machine/input?sha=' + f['sha'], timeout=60) as r, open(dest, 'wb') as o:
             while c := r.read(1 << 20):
@@ -548,6 +587,7 @@ class Job(threading.Thread):
                 h.update(c)
         if h.hexdigest() != f['sha']:
             raise OSError('damaged download')
+        keep_file(dest, kept)
 
     def work(self):
         s, out = self.spec, self.dir / 'out'

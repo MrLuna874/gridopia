@@ -4,7 +4,7 @@
   python3 test.py              every check
   python3 test.py jobs lock   only these groups
 """
-import hashlib, json, os, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
+import collections, hashlib, io, json, os, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request, zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -92,9 +92,9 @@ class Rig:
             time.sleep(.3)
         return False
 
-    def ok(self, name, good):
+    def ok(self, name, good, seen=''):
         self.bad += not good
-        self.out.append(f"{'PASS' if good else 'FAIL'} {name}")
+        self.out.append(f"{'PASS' if good else 'FAIL'} {name}" + (f': {seen}' if seen and not good else ''))
 
     def close(self):
         for p in reversed(self.procs):
@@ -943,6 +943,208 @@ def watching(r):
     r.ok('odd reports are cleaned up', len(f['agents']) == 1 and len(f['agents'][0]['title']) == 80 and (f['facts']['cpu'], f['facts']['gpu_use'], f['facts']['temp'], f['facts']['chip']) == (None, 100, None, 'CPU'))
 
 
+# A stand-in for Blender. The "scene" is a few settings, which say what goes wrong and where.
+FAKE = r"""#!%s
+import json, os, re, sys, time
+from pathlib import Path
+a, out = sys.argv, Path(os.environ['GRIDOPIA_OUT'])
+do, me = a[a.index('--') + 1:], out.parts
+if do[0] == 'join':
+    fs = sorted(Path('frames').iterdir())
+    (out / (do[2] + '.mp4')).write_bytes(b'|'.join(f.read_bytes() for f in fs))
+    sys.exit()
+s = json.loads(Path('scene.blend').read_bytes()[7:])
+if do[0] == 'check':
+    info = dict(start=1, end=12, fps=24, engine='CYCLES', blender='5', saved='5.0', size=[64, 36], camera=True, outside=[], unbaked=[], scripts=False, sound=False)
+    (out / 'scene.json').write_text(json.dumps({**info, **s.get('info', {})}))
+    sys.exit()
+lo, hi = int(a[a.index('-s') + 1]), int(a[a.index('-e') + 1])
+if s.get('never') in me:
+    print('Error: no graphics card'); sys.exit(1)
+for n in range(lo, hi + 1):
+    time.sleep(s.get('nap', .02))
+    mark = Path(s.get('dir', '.')) / f'seen{n}'
+    if n in s.get('once', []) and not mark.exists():
+        mark.write_text(''); print('Error: out of memory'); sys.exit(1)
+    if n in s.get('broken', []) and not (Path(s['dir']) / 'fixed').exists():
+        continue   # like the real one: carries on, and exits as if all was well
+    (out / f'frame_{n:04}.png').write_bytes(b'%%d' %% n)
+    print(f"Saved: 'frame_{n:04}.png'")
+print('PIECE', json.dumps({'secs': 1, 'frames': hi - lo + 1, 'on': 'card', 'blender': '5'}))
+"""
+
+
+def renders(r):
+    """One scene, split over the machines, with failures on the way."""
+    bin_ = r.dir / 'bin'
+    bin_.mkdir()
+    (bin_ / 'blender').write_text(FAKE % sys.executable)
+    (bin_ / 'blender').chmod(0o755)
+    r.env = {'PATH': f"{bin_}{os.pathsep}{os.environ['PATH']}"}
+    r.agent('one', '--takes', 'cpu'), r.agent('two', '--takes', 'cpu')
+    r.ready('one', 'two')
+
+    def put(data):
+        q = urllib.request.Request(r.url + '/api/input', data, {'Authorization': 'Bearer ' + r.pw}, method='PUT')
+        return json.loads(urllib.request.urlopen(q).read())['sha']
+
+    def go(project, k=None, code=200, **scene):
+        c, b = r.req('POST', '/api/render', {'project': project, 'file': 'shot.blend', 'sha': put(b'BLENDER' + json.dumps(scene).encode()), **(k or {})})
+        assert c == code, b
+        return b.get('id')
+    show = lambda i: r.req('GET', f'/api/render?id={i}')[1]
+    ends = lambda i, state, t=40: r.until(lambda: show(i)['state'] == state, t)
+    do = lambda what, i: r.req('POST', '/api/do', {'do': 'render-' + what, 'id': i})
+
+    def get(path, **head):
+        with urllib.request.urlopen(urllib.request.Request(r.url + path, headers={'Authorization': 'Bearer ' + r.pw, **head})) as x:
+            return x.status, x.read()
+    movie = lambda s: get(f"/api/output?job={s['video']['job']}&path={s['video']['path']}")[1]
+    whole = lambda lo, hi: b'|'.join(b'%d' % n for n in range(lo, hi + 1))
+    marks = r.dir / 'marks'
+    marks.mkdir()
+    a = go('plain')
+    b = go('stumbles', once=[5, 9], dir=str(marks))
+    c = go('hole', {'lo': 3, 'hi': 14}, broken=[7], dir=str(marks))
+    r.ok('a render finishes with a video', ends(a, 'done'))
+    s = show(a)
+    r.ok('every frame is in the video once, in order', movie(s) == whole(1, 12))
+    r.ok('the pieces cover each frame once', sorted(n for p in s['pieces'] for n in range(p['lo'], p['lo'] + p['units'])) == list(range(1, 13)))
+    z = zipfile.ZipFile(io.BytesIO(get(f'/api/render/frames?id={a}')[1]))
+    r.ok('all frames download as one file', z.testzip() is None and [z.read(n) for n in z.namelist()] == [b'%d' % n for n in range(1, 13)])
+    url = f"/api/output?job={s['video']['job']}&path={s['video']['path']}"
+    r.ok('a video can be fetched in parts', get(url, Range='bytes=2-4') == (206, whole(1, 12)[2:5]) and get(url, Range='bytes=-2') == (206, b'12') and get(url, Range='nonsense')[0] == 200)
+    r.ok('failed pieces are done again', ends(b, 'done') and movie(show(b)) == whole(1, 12) and 'out of memory' in show(b)['last'])
+    r.ok('a frame that never works stops the render', ends(c, 'stuck') and '1 frame could not' in show(c)['why'], show(c))
+    s = show(c)
+    r.ok('the other frames are kept', s['done'] >= 11 - max(p['units'] for p in s['pieces']) and s['pic'])
+    (marks / 'fixed').write_text('')
+    done = {p['id']: r.job(p['id'])['finished'] for p in s['pieces'] if p['state'] == 'done'}
+    do('again', c)
+    r.ok('carrying on finishes it', ends(c, 'done') and movie(show(c)) == whole(3, 14))
+    r.ok('and does not repeat what was done', all(r.job(i)['finished'] == t for i, t in done.items()))
+    st = r.req('GET', '/api/state')[1]
+    r.ok('only the result is up for review', st['rev'] == [] and st['revn'] == 3)
+    r.do('approve-all', '')
+    r.ok('approving clears it', r.req('GET', '/api/state')[1]['revn'] == 0)
+
+    a = go('lame', never='two', nap=.2, info={'end': 20})
+    r.ok('a machine that can not do it is left out', ends(a, 'done') and show(a)['notes'] == ['two was left out because it failed twice.'], show(a))
+    d = Gridopia(r.dir / 'bench')
+    for n in ('good', 'lame'):
+        d.poll({'name': n, 'uid': n, 'takes': ['CPU'], 'slots': 1, 'disk': [0, 1 << 40], 'facts': {'tools': {'blender': True}}})
+    q = d.run("insert into renders(project,label,name,sha,lo,hi,video,state,info,created) values('p','','p','x',1,9,0,'draw','{\"planned\":1}',?)", time.time()).lastrowid
+    for k in range(3):
+        d.scenes.piece(d.scenes.get(q), k + 1, 1)
+    one = d.scenes.jobs(d.scenes.get(q))
+    for k, part in enumerate(('check', 'piece', 'piece')):
+        d.run("update jobs set part=?,state='run',machine='lame',tries=1 where id=?", part, one[k]['id'])
+        if k == 0:
+            d.run("insert into outputs values(?,'scene.json',9,'x')", one[0]['id'])
+        d.scenes.ended(d.job(one[k]['id']), k == 0, 'broke', 1, '')
+    r.ok('checking the scene does not count as rendering it', d.scenes.get(q)['info'].get('out') == ['lame'], d.scenes.get(q)['info'])
+    b, c = go('loose', info={'outside': ['wood.png', 'sky.exr']}), go('blind', info={'camera': False})
+    d, e = go('physics', {'lo': 4, 'hi': 4}, info={'unbaked': ['cloth']}), go('one', {'skip': ['two']}, info={'end': 8})
+    r.ok('files left behind are asked about first', ends(b, 'ask') and 'wood.png, sky.exr' in show(b)['why'] and not show(b)['pieces'])
+    do('go', b)
+    r.ok('and it goes on if you say so', ends(b, 'done'))
+    r.ok('a scene without a camera stops with a reason', ends(c, 'failed') and 'no camera' in show(c)['why'])
+    r.ok('a single frame needs no video, and no baking', ends(d, 'done') and show(d)['video'] is None and show(d)['total'] == 1)
+    r.ok('a machine you left out gets nothing', ends(e, 'done') and {p['machine'] for p in show(e)['pieces']} == {'one'})
+    f = go('slow', nap=3)
+    r.ok('a render can be stopped', r.until(lambda: show(f)['pieces']) and do('stop', f)[0] == 200 and show(f)['state'] == 'cancelled' and all(p['state'] == 'cancelled' for p in show(f)['pieces']))
+    bad = lambda **k: r.req('POST', '/api/render', {'project': 'p', 'file': 'a.blend', 'sha': sha, **k})[0]
+    sha = put(b'BLENDER{}')
+    r.ok('nonsense is refused', [bad(sha=put(b'MZ not a scene')), bad(file='a.exe'), bad(lo=5, hi=2), bad(lo=1), bad(lo=-1, hi=3), bad(lo=0, hi=10**5), bad(lo='1', hi='2'), bad(skip=['nobody']), bad(skip=['one', 'two']), bad(project='<b>'), bad(sha='0' * 64)] == [400] * 7 + [404] + [400] * 3)
+    r.ok('outsiders see nothing', r.req('GET', f'/api/render?id={a}', tok='wrong')[0] == 401 and r.req('GET', f'/api/render/frames?id={a}', tok=r.key)[0] == 401)
+    data = r.dir / 'data'
+    before = len(list((data / 'inputs').iterdir()))
+    ids = [p['id'] for p in show(a)['pieces']]
+    r.ok('removing a project removes its render', r.do('remove', 'lame') == 200 and r.req('GET', f'/api/render?id={a}')[0] == 404 and not any((data / 'store' / str(i)).exists() for i in ids) and len(list((data / 'inputs').iterdir())) < before)
+
+
+def pieces(r):
+    """The planning behind a render, on a pretend fleet."""
+    d, G = Gridopia(r.dir / 'other'), 1 << 30
+    sent = []
+    d.alerts.send = lambda subs, title, text, page='', tag='': sent.append(title)
+    held = {}
+
+    def poll(n, os_='Linux', takes=('CPU', 'HIP'), slots=1, blender=True):
+        got = d.poll({'name': n, 'uid': n, 'takes': list(takes), 'slots': slots, 'os': os_, 'disk': [0, 500 * G], 'facts': {'cores': 4, 'ram': [8 * G, 16 * G], 'tools': {'blender': blender}},
+                      'jobs': [{'id': j['id'], 'try': j['try']} for j in held.get(n, [])]})
+        held[n] = [j for j in held.get(n, []) if j['id'] not in got['stop']] + got['start']
+        return got['start']
+
+    def end(n, j, secs=1.0, lose=0, info=None):
+        held[n] = [x for x in held[n] if x['id'] != j['id']]
+        k = d.job(j['id'])
+        names = ['scene.json'] if k['part'] == 'check' else ['x.mp4'] if k['part'] == 'join' else [f'frame_{x:04}.png' for x in range(k['lo'], k['lo'] + k['units'] - lose)]
+        (d.data / 'store' / str(k['id'])).mkdir(exist_ok=True)
+        for x in names:
+            data = json.dumps({'start': 1, 'end': 240, 'fps': 24, 'engine': 'CYCLES', 'size': [64, 36], 'camera': True, 'scripts': False, 'sound': False, 'saved': '5', 'outside': [], 'unbaked': [], **(info or {})}).encode() if x == 'scene.json' else x.encode()
+            (d.data / 'store' / str(k['id']) / x).write_bytes(data)
+            d.run('insert or replace into outputs values(?,?,?,?)', k['id'], x, len(data), hashlib.sha256(data).hexdigest())
+        d.finish({'name': n, 'job': j['id'], 'try': j['try'], 'state': 'done', 'tail': 'PIECE ' + json.dumps({'secs': secs, 'frames': k['units'], 'on': 'c', 'blender': n})})
+
+    for n, k in (('fast', {}), ('slow', {}), ('plain', {'blender': False})):
+        poll(n, **k)
+    i = d.scenes.start({'project': 'movie', 'file': 'My Shot (2).blend', 'sha': d.keep(b'BLENDER1')}, server.need, server.NAME.fullmatch, server.SHA.fullmatch)['id']
+    all_ = lambda: d.scenes.jobs(d.scenes.get(i), 'piece')
+    who = next(n for n in ('fast', 'slow') if poll(n))
+    end(who, held[who][0])
+    r.ok('it starts with one frame per free slot', [(j['lo'], j['units']) for j in all_()] == [(61, 1), (181, 1)])
+    r.ok('a machine without Blender gets none', not poll('plain', blender=False))
+    poll('fast'), poll('slow')
+    end('fast', held['fast'][0], secs=10)
+    js = all_()
+    r.ok('then pieces of about 90 seconds', len(js) > 20 and {j['units'] for j in js[1:]} <= {1, 8, 9, 10} and sorted(n for j in js for n in range(j['lo'], j['lo'] + j['units'])) == list(range(1, 241)), [(j['lo'], j['units']) for j in js])
+    end('slow', held['slow'][0], secs=11)
+    poll('fast'), poll('slow')
+    lost, kept = held['slow'][0]['id'], [j['id'] for j in all_() if j['state'] == 'done']
+    d.give_back('slow', 'stopped responding')
+    r.ok('a machine that drops out only loses its own piece', d.job(lost)['state'] == 'wait' and all(d.job(k)['state'] == 'done' for k in kept) and d.job(held['fast'][0]['id'])['state'] == 'run')
+    held['slow'] = []
+    end('fast', held['fast'][0], lose=1)
+    j = [x for x in all_() if x['fixes']][0]
+    r.ok('missing frames count as a failure, tried elsewhere next', j['machine'] == 'slow' and json.loads(d.job(j['id'])['avoid']) == ['fast'] and 'frames came back' in d.scenes.get(i)['info']['last'], (j, d.scenes.get(i)['info']))
+    d.run('update machines set seen=0 where id=?', 'slow')
+    d.give_back('slow', 'stopped responding')
+    held['slow'] = []
+    d.scenes.tick()
+    r.ok('but on the same machine if no other is left', json.loads(d.job(j['id'])['avoid']) == [], {k: d.job(j['id'])[k] for k in ('state', 'machine', 'avoid')})
+    d.db.close()
+    d = Gridopia(r.dir / 'other')   # a restart in the middle
+    d.alerts.send = lambda subs, title, text, page='', tag='': sent.append(title)
+    for _ in range(80):
+        for n in ('fast', 'slow'):
+            poll(n)
+            if held[n]:
+                end(n, held[n][0], secs=10 if n == 'fast' else 11)
+        d.scenes.tick()
+    s = d.scenes.show(d.scenes.get(i))
+    r.ok('a restart does not lose the render', s['state'] == 'done' and s['done'] == 240)
+    split = collections.Counter(p['machine'] for p in s['pieces'])
+    r.ok('both machines get a fair share', min(split['fast'], split['slow']) >= 8, split)
+    r.ok('different Blender versions are pointed out', any('different Blender versions' in n for n in s['notes']))
+    r.ok('the copies made for the video are gone', len(list((d.data / 'inputs').iterdir())) == 2)
+    r.ok('no alert for a quick one', sent == [])
+    c = d.scenes.start({'project': 'movie', 'file': 'b.blend', 'sha': d.keep(b'BLENDER2'), 'skip': ['slow']}, server.need, server.NAME.fullmatch, server.SHA.fullmatch)['id']
+    poll('fast', os_='Windows', takes=('CPU',))
+    end('fast', held['fast'][0], info={'end': 3})
+    cmd = poll('fast', os_='Windows', takes=('CPU',))[0]['cmd']
+    r.ok('Windows and processor-only machines get the right command', '-o "%GRIDOPIA_OUT%\\frame_####"' in cmd and cmd.endswith('-- piece cpu'), cmd)
+    r.ok('a machine you left out stays out', not poll('slow'))
+    for _ in range(3):
+        for k in range(3):
+            j = (held['fast'] or poll('fast', takes=('CPU',)) or [None])[0]
+            if j:
+                held['fast'] = []
+                d.finish({'name': 'fast', 'job': j['id'], 'try': j['try'], 'state': 'failed', 'why': 'the command stopped with code 9', 'tail': 'Error: Out of memory\nBlender quit\n'})
+    x = d.scenes.get(c)
+    r.ok('it gives up after three tries each, and says why', x['state'] == 'stuck' and x['why'] == 'None of the frames could be rendered. Frame 2 failed on fast: Error: Out of memory (the command stopped with code 9)' and sent == ['movie, b needs a look'], (x['state'], x['why'], sent))
+
+
 def group(n, f):
     with tempfile.TemporaryDirectory() as tmp:
         r = Rig(8430 + n, tmp)
@@ -957,7 +1159,7 @@ def group(n, f):
 
 if __name__ == '__main__':
     with ThreadPoolExecutor() as pool:   # separate servers, so the groups can run side by side
-        want = [(n, f) for n, f in enumerate((jobs, restarts, lost, uploads, labels, removal, placing, safety, lock, phone, team, door, paid, local, watching)) if f.__name__ in sys.argv[1:] or not sys.argv[1:]]
+        want = [(n, f) for n, f in enumerate((jobs, restarts, lost, uploads, labels, removal, placing, safety, lock, phone, team, door, paid, local, watching, renders, pieces)) if f.__name__ in sys.argv[1:] or not sys.argv[1:]]
         done = list(pool.map(group, *zip(*want)))
     print('\n'.join(l for r in done for l in r.out))
     bad = sum(r.bad for r in done)

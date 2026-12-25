@@ -124,7 +124,7 @@ select{display:block;width:100%;height:44px;margin-top:4px;font-size:16px;color:
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.chips button{display:flex;gap:8px;padding:6px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card)}.chips button:hover{border-color:var(--lamp)}
 .rq p{margin:6px 0 0}.lede .btn{flex:none}.cmd+div>p{margin-top:12px}.rq .cmd{max-height:150px;overflow:auto}.rr code{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--mute)}
 nav .n{font-style:normal;font-size:12px;font-weight:600;line-height:18px;min-width:18px;padding:0 5px;border-radius:9px;text-align:center;background:var(--lamp);color:var(--bg)}
-.ask{display:flex;justify-content:space-between;gap:12px;margin-top:16px;padding:12px 16px;border:1px solid var(--lamp);border-radius:10px;color:var(--lamp);font-weight:600}
+.ask>:last-child{white-space:nowrap}.ask{display:flex;justify-content:space-between;gap:12px;margin-top:16px;padding:12px 16px;border:1px solid var(--lamp);border-radius:10px;color:var(--lamp);font-weight:600}
 .wrong{border-color:var(--bad);color:var(--bad)}
 .m .vit{flex:0 0 calc(100% - 80px);font-size:13px;color:var(--mute);margin:-6px 0 0 80px;white-space:normal}.m{flex-wrap:wrap}.m .nm{min-width:0}
 .vits{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px 20px}.vits span{color:var(--mute);font-size:13px}.vits b{display:block;color:var(--ink);font-size:15px}.vits .track{margin-top:4px}.rm>:nth-child(6){grid-column:1/-1}
@@ -140,6 +140,16 @@ pre{margin:12px 0 0;padding:10px 12px;background:var(--card);border:1px solid va
 .login{max-width:340px;margin:16vh auto;padding:16px}.login h1{font-size:34px;font-weight:600;letter-spacing:-.025em}.login .btn{width:100%;margin:12px 0}
 #note{position:fixed;z-index:9;bottom:24px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:7px}
 dialog{width:min(600px,calc(100vw - 32px))}
+.act .btn{margin-bottom:4px}
+.rv{grid-template-columns:72px minmax(0,1.1fr) minmax(0,1.6fr) auto}.rv .shot{width:72px;height:46px;border-radius:7px;background:var(--card);overflow:hidden;border:1px solid var(--line)}.rv .shot img{width:100%;height:100%;object-fit:cover;display:block}.rv .track{height:6px}
+.view{margin-top:14px;border-radius:10px;overflow:hidden;background:#000;display:grid;place-items:center;min-height:120px}.view img,.view video{display:block;max-width:100%;max-height:44vh}.view p{padding:24px;color:#aaa;text-align:center}
+.reel{display:flex;gap:2px;height:26px;margin-top:14px}.reel button,.reel i{flex:1 1 0;min-width:1px;border-radius:3px;background:linear-gradient(90deg,var(--c) var(--p,0%),color-mix(in srgb,var(--c,var(--line)) 26%,var(--bg)) 0)}.reel .w8{background:var(--line)}.reel .no{background:var(--bad)}.reel.many{gap:0}.reel.many>*{border-radius:0}
+.who{display:flex;flex-wrap:wrap;gap:4px 18px;margin-top:8px;font-size:13px;color:var(--mute)}.who span{display:flex;align-items:center;gap:7px}.who i{width:10px;height:10px;border-radius:3px;background:var(--c)}
+.say{margin-top:12px;padding:10px 12px;border:1px solid var(--lamp);border-radius:8px;white-space:pre-line}.say.bad{border-color:var(--bad);color:var(--ink)}.say+ul,.tips{margin:12px 0 0;padding-left:18px;color:var(--mute)}
+.drop{padding:18px 14px;border:1.5px dashed var(--line);background:none;cursor:pointer}.drop:hover{border-color:var(--lamp)}
+fieldset{border:0;padding:0;margin:14px 0 0}legend{color:var(--mute);padding:0}fieldset .tick{margin-top:8px}.two{display:flex;gap:12px;align-items:center;margin-top:8px}.two input{width:110px;margin:0}
+[type=radio]{appearance:auto}
+@media(max-width:640px){.rv{grid-template-columns:56px minmax(0,1fr) auto}.rv .shot{width:56px;height:40px}.rv>:nth-child(3){grid-column:1/-1;order:9}}
 @media(max-width:900px){.m .tile{width:48px;height:38px}.m,.q{gap:10px}.q svg{width:34px;height:34px}.q{padding-inline:10px}
 .rm{grid-template-columns:minmax(0,1.5fr) 60px minmax(0,1fr) 80px}.rm>:nth-child(4){display:none}
 .stage{grid-template-columns:minmax(0,220fr) minmax(48px,170fr) minmax(0,310fr)}}
@@ -171,8 +181,9 @@ dialog{width:min(600px,calc(100vw - 32px))}
     <div class="stats">
       <dl><dt>Running jobs</dt><dd id="s-run"></dd></dl><dl><dt>Queued jobs</dt><dd id="s-wait"></dd></dl>
       <dl><dt>Publishing</dt><dd id="s-pub"></dd></dl><dl><dt>Slots in use</dt><dd id="s-slot"></dd></dl><dl><dt>AI agents working</dt><dd><a href="#machines" id="s-ai"></a></dd></dl>
-      <div class="act"><button class="link" id="add">Add a job +</button><br><a class="link" href="#ai">Ask the AI</a><br><button class="link" id="join">Connect a machine</button><br><button class="link" data-go="door">Connect a project’s AI</button><div class="mute" id="last"></div></div>
+      <div class="act"><button class="btn main" id="scene">Render a scene</button><br><button class="link" id="add">Add a job +</button><br><a class="link" href="#ai">Ask the AI</a><br><button class="link" id="join">Connect a machine</button><br><button class="link" data-go="door">Connect a project’s AI</button><div class="mute" id="last"></div></div>
     </div>
+    <div id="rs"></div>
     <div class="bar"><div class="chips" id="filter" role="group" aria-label="Filter machines"></div><div class="seg" id="sort" role="group" aria-label="Sort machines"></div></div>
     <div class="bar" style="min-height:48px"><div class="key"><span><i></i>Running →</span><span><i class="d"></i>← Publishing</span><span><i class="p"></i>Pinned wait</span></div><a class="link lamp" href="#storage" id="low"></a></div>
     <div class="stage" id="stage">
@@ -212,7 +223,7 @@ const bytes=n=>{const u=['B','KB','MB','GB','TB'];let i=0;while(n>=1000&&i<4){n/
 const span=s=>{s=Math.max(0,Math.round(s));return s<60?`${s}s`:s<3600?`${Math.floor(s/60)}m ${s%60}s`:s<86400?`${Math.floor(s/3600)}h ${Math.floor(s%3600/60)}m`:`${Math.floor(s/86400)}d`};
 
 /* ---------- Server ---------- */
-let S={bad:[],day:{},now:0,ms:[],qs:[],ps:[],speeds:[],jobs:[],asks:[],rev:[],revn:0,log:[],free:0,ver:0,last:null},loaded=false,lost=false;
+let S={renders:[],bad:[],day:{},now:0,ms:[],qs:[],ps:[],speeds:[],jobs:[],asks:[],rev:[],revn:0,log:[],free:0,ver:0,last:null},loaded=false,lost=false;
 async function api(path,body){
  const r=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
  const d=await r.json().catch(()=>({error:'The server sent something unexpected'}));
@@ -283,7 +294,7 @@ function mk(cls,o,html){const b=document.createElement('button');b.className=cls
 function sync(){
  for(const q of S.qs)qEl[q.id]??=mk('q',q,ring(q.i||0)+`<div><b>${esc(q.id)}</b><span class="sub"></span><span class="track"><i></i></span></div>`);
  for(const m of S.ms)mEl[m.id]??=mk('m',m,tile(m)+`<span class="nm"><b>${esc(m.id)}</b><span class="sub"></span></span><span class="st"></span><span class="vit"></span>`);
- const k=S.qs.map(q=>q.id).join('|');if($('qs')._k!==k){$('qs')._k=k;$('qs').replaceChildren(...S.qs.map(q=>qEl[q.id]));if(!S.qs.length)$('qs').innerHTML='<div class="none"><b>No jobs yet</b><p>Each project gets a queue here once you add its first job.</p><button class="btn" data-go="add">Add a job</button></div>'}
+ const k=S.qs.map(q=>q.id).join('|');if($('qs')._k!==k){$('qs')._k=k;$('qs').replaceChildren(...S.qs.map(q=>qEl[q.id]));if(!S.qs.length)$('qs').innerHTML='<div class="none"><b>No jobs yet</b><p>Each project gets a queue here once you add its first job.</p><div class="acts" style="margin:0"><button class="btn main" data-go="scene">Render a scene</button><button class="btn" data-go="add">Add a job</button></div></div>'}
  $('qs').classList.toggle('few',S.qs.length<4);
  drawCity();
 }
@@ -306,13 +317,14 @@ function render(){
  sync();
  const by=s=>S.jobs.filter(j=>j.state===s),lows=S.ms.filter(low).length;
  put($('s-run'),''+by('run').length);put($('s-wait'),''+by('wait').length);put($('s-pub'),''+by('pub').length);
- put($('s-slot'),`${S.ms.reduce((a,m)=>a+used(m),0)} / ${S.ms.filter(m=>!m.off).reduce((a,m)=>a+m.slots,0)}`);
+ put($('s-slot'),`${S.ms.filter(m=>!m.off).reduce((a,m)=>a+used(m),0)} / ${S.ms.filter(m=>!m.off).reduce((a,m)=>a+m.slots,0)}`);
  {const g=agents();put($('s-ai'),`${g.filter(a=>a.state==='working').length}`);$('s-ai').title=`${plural(g.length,'agent')} open`}
  $('wrong').hidden=!S.bad.length;put($('wrong'),`<span>${S.bad.slice(0,3).map(esc).join('<br>')}${S.bad.length>3?`<br>and ${S.bad.length-3} more`:''}</span><span>Open ›</span>`);
  put($('last'),S.last?`Last start ${span(S.now-S.last)} ago`:'Nothing started yet');
  put($('low'),!S.ms.length?'':lows?`${lows} low on disk ›`:'Disks healthy ›');
  put($('qn'),''+S.qs.length);put($('livet'),lost?'Server not answering':'Live');$('live').className=lost?'live off':'live';
 
+ {const l=S.renders.filter(r=>!r.reviewed);rows($('rs'),l,'rv',renderRow)}
  const cnt=k=>k==='all'?S.ms.length:S.ms.filter(m=>status(m)[0]===k).length;
  put($('filter'),Object.keys(FILT).map(k=>`<button data-f="${k}" aria-pressed="${k===filter}">${FILT[k]}<small>${cnt(k)}</small></button>`).join(''));
  put($('sort'),Object.keys(SORT).map(k=>`<button data-s="${k}" aria-pressed="${k===sort}">${SORT[k]}</button>`).join(''));
@@ -415,7 +427,7 @@ const PAGE={
   put(al,`<div class="lede"><span>${alertText()}</span>${canAlert()&&!R.devices.some(d=>d.id===mine)?'<button class="btn main" data-go="alerts">Turn on here</button>':R.devices.length?'<button class="btn" data-do="test-alert" data-id="">Send a test</button>':''}</div>`+R.devices.map(d=>`<div class="row rr"><b>${esc(d.name)}${d.id===mine?' <span class="mute">this device</span>':''}</b><span class="mute">since ${new Date(d.at*1000).toLocaleDateString([],{day:'numeric',month:'short'})}</span><button class="btn" data-do="forget-device" data-id="${esc(d.id)}">Remove</button></div>`).join('')+(R.trouble?`<p class="bad">The last alert did not go out: ${esc(R.trouble)}</p>`:''));
   h.hidden=!R.allowed.length;put(ok,R.allowed.map(a=>`<div class="row rr"><b>${esc(a.project)}</b><code>${esc(a.cmd)}</code><button class="btn" data-do="stop-allowing" data-id="${esc(a.id)}">Remove</button></div>`).join(''))},
  review(){const[l,b]=part('review'),bad=S.rev.filter(r=>r.state==='failed').length,ok=S.revn-bad;put(l,`<span>${S.revn?[ok&&plural(ok,'finished job')+' to approve',bad&&`${bad} failed`].filter(Boolean).join(', '):'Nothing to review. Finished and failed jobs land here.'}</span>${ok?'<button class="btn" data-do="approve-all">Approve all</button>':''}`);
-  rows(b,S.rev,'rr',r=>[`<b>${epi(r,r.q)}</b> <span class="mute">job ${r.id}</span>`,r.state==='failed'?`<span class="bad">Failed on ${esc(r.m)}: ${esc(r.why)}</span>`:`<span class="mute">${plural(r.frames,'file')}, ${bytes(r.size)}, from ${esc(r.m)}</span>`,`<button class="btn" data-job="${r.id}">Open</button>`])}
+  rows(b,[...S.renders.filter(r=>r.state==='done').map(r=>({...r,id:'s'+r.id,r})),...S.rev],'rr',r=>r.r?[`<b>${rname(r.r)}</b>${r.reviewed?' <span class="mute">approved</span>':''}`,`<span class="mute">${r.video?'Video':r.total===1?'Picture':'Frames'}, ${rsay(r.r)}</span>`,`<button class="btn" data-render="${r.r.id}">${r.video?'Watch':'See it'}</button>`]:[`<b>${epi(r,r.q)}</b> <span class="mute">job ${r.id}</span>`,r.state==='failed'?`<span class="bad">Failed on ${esc(r.m)}: ${esc(r.why)}</span>`:`<span class="mute">${plural(r.frames,'file')}, ${bytes(r.size)}, from ${esc(r.m)}</span>`,`<button class="btn" data-job="${r.id}">Open</button>`])}
 };
 
 /* ---------- Woven lines ---------- */
@@ -492,9 +504,9 @@ const about=m=>{const f=m.facts||{},has=Object.keys(TOOLN).filter(t=>f.tools?.[t
  return list('What it has',[f.cores&&['Processor',plural(f.cores,'core')],f.ram&&['Memory',`${gib(f.ram[0])} of ${gib(f.ram[1])} GB free`],f.gpu&&['Graphics',esc(f.gpu.name)+(f.gpu.mem?`, ${gib(f.gpu.mem)} GB`:m.os==='Darwin'?', shares the main memory':'')],['Disk',`${bytes(m.disk[1]-m.disk[0])} free`],has.length&&['Programs',has.join(', ')]].filter(Boolean))};
 const speeds=(rs,name)=>list('How fast it has been',rs.slice(0,12).map(s=>[name(s),`${pace(s)} <span class="mute">over ${plural(s.n,'job')}</span>`]));
 const RANK={run:0,pub:1,wait:2},jobs=f=>S.jobs.filter(f).sort((a,b)=>RANK[a.state]-RANK[b.state]||a.id-b.id).slice(0,60);
-const jobRows=(js,where,more='')=>{const b=$('db');b.hidden=!js.length&&!more;if(!b._l){b._l=1;b.innerHTML='<div></div><div></div>'}put(b.children[1],more);rows(b.children[0],js,'rj',j=>[`<b>${epi(j,where&&j.q)}job ${j.id}</b><span class="sub">${doing(j)}</span>${j.p!=null?`<span class="track"><i style="width:${j.p*100}%"></i></span>`:''}`,`<button class="btn" data-job="${j.id}">Open</button>`])};
+const jobRows=(js,where,more='')=>{const b=$('db');b.hidden=!js.length&&!more;if(!b._l){b._l=1;b.innerHTML='<div></div><div></div>'}put(b.children[1],more);rows(b.children[0],js,'rj',j=>[`<b>${epi(j,where&&j.q)}${j.scene?PART(j):`job ${j.id}`}</b><span class="sub">${doing(j)}</span>${j.p!=null?`<span class="track"><i style="width:${j.p*100}%"></i></span>`:''}`,`<button class="btn" data-job="${j.id}">Open</button>`])};
 const showQ=id=>open(()=>{const q=Q(id);if(!q)return false;put($('dt'),esc(id));put($('ds'),q.paused?'Paused: running jobs finish, waiting jobs stay put.':S.jobs.some(j=>j.q===id)?'Accepting work.':'No jobs in this queue.');
- jobRows(jobs(j=>j.q===id),0,speeds(S.speeds.filter(s=>s.q===id),s=>`${esc(s.m)}<code title="${esc(s.kind)}">${esc(s.kind)}</code>`));put($('da'),`<button class="btn main" data-do="pause" data-id="${esc(id)}">${q.paused?'Resume queue':'Pause queue'}</button><button class="btn" data-go="add" data-id="${esc(id)}">Add a job</button><button class="btn" data-go="door" data-id="${esc(id)}">${q.door?'Its AI':'Connect its AI'}</button><button class="btn" data-drop="${esc(id)}">Remove project</button>`)});
+ jobRows(jobs(j=>j.q===id),0,speeds(S.speeds.filter(s=>s.q===id),s=>`${esc(s.m)}<code title="${esc(s.kind)}">${esc(s.kind)}</code>`));put($('da'),`<button class="btn main" data-do="pause" data-id="${esc(id)}">${q.paused?'Resume queue':'Pause queue'}</button><button class="btn" data-go="add" data-id="${esc(id)}">Add a job</button><button class="btn" data-go="scene" data-id="${esc(id)}">Render a scene</button><button class="btn" data-go="door" data-id="${esc(id)}">${q.door?'Its AI':'Connect its AI'}</button><button class="btn" data-drop="${esc(id)}">Remove project</button>`)});
 const showDrop=id=>{const p=S.ps.find(p=>p.id===id);if(!p)return;const n=jobs(j=>j.q===id&&j.state!=='wait').length;open(()=>{$('db').hidden=true;put($('dt'),`Remove ${esc(id)}?`);
  put($('ds'),n?`${plural(n,'job')} still running. Cancel or wait for ${n===1?'it':'them'} first.`:`This permanently deletes ${p.jobs===1?'its 1 job':`its ${plural(p.jobs,'job')}`} and ${bytes(p.size)} of results from the server. Copies you have saved elsewhere stay. It can’t be undone.`);
  put($('da'),(n?'':`<button class="btn main" data-do="remove" data-id="${esc(id)}">Remove project</button>`)+`<button class="btn" data-q="${esc(id)}">${n?'See its jobs':'Keep it'}</button>`)},1)};
@@ -503,6 +515,53 @@ const showM=id=>open(()=>{const m=M(id);if(!m)return false;put($('dt'),esc(id));
  jobRows(jobs(j=>j.m===id||j.pin===id&&j.state==='wait'),1,now(m)+about(m)+speeds(S.speeds.filter(s=>s.m===id),s=>`${esc(s.q)}<code title="${esc(s.kind)}">${esc(s.kind)}</code>`));
  const b=(d,t,c='')=>`<button class="btn ${c}" data-do="${d}" data-id="${esc(id)}">${t}</button>`;
  put($('da'),m.lost?b('forget','Remove machine'):m.off?b('off','Bring online','main'):b('reserve',m.res?'Release':'Reserve','main')+b('off',on(m,'run').length?'Stop jobs and take offline':'Take offline'))});
+const PART=j=>j.part==='check'?'checking the scene':j.part==='join'?'making the video':j.units===1?`frame ${j.lo}`:`frames ${j.lo} to ${j.lo+j.units-1}`;
+// Renders: one scene, split over the machines.
+const DOING={check:'Checking the scene',draw:'Rendering',join:'Making the video',ask:'Needs a look',stuck:'Stopped, needs a look',failed:'Could not be rendered',cancelled:'Stopped',done:'Finished'};
+const rname=r=>esc(r.q)+(r.label?' · '+esc(r.label):'');
+const rsay=r=>r.state==='done'?`${plural(r.total,'frame')} in ${span(r.took)}`:r.state==='draw'?`${r.done} of ${plural(r.total,'frame')}${r.left!=null?`, about ${r.left<90?'a minute':span(Math.round(r.left/60)*60)} left`:r.on.length?'':', waiting for a machine'}`:r.state==='join'?`${plural(r.total,'frame')} done`:r.why?esc(r.why.split('\n')[0]):r.state==='check'?r.on.length?`on ${esc(r.on[0])}`:'waiting for a machine with Blender':'';
+const shot=o=>o?`/api/output?job=${o.job}&path=${encodeURIComponent(o.path)}`:'';
+const renderRow=r=>[`<div class="shot">${r.pic?`<img src="${shot(r.pic)}" alt="">`:''}</div>`,`<b>${rname(r)}</b><span class="sub ${['ask','stuck','failed'].includes(r.state)?'lamp':''}">${DOING[r.state]}${r.on.length&&r.state==='draw'?' on '+esc(r.on.join(', ')):''}</span>`,
+ `<span class="sub" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${rsay(r)}</span>${['draw','stuck','join'].includes(r.state)?`<span class="track" style="--c:var(--lamp)"><i style="width:${r.p*100}%"></i></span>`:''}`,`<button class="btn" data-render="${r.id}">${r.state==='done'?r.video?'Watch':'See it':'Open'}</button>`];
+const showR=id=>{let r=null,at=0;const load=()=>api('/api/render?id='+id).then(d=>{r=d;if($('dlg').open&&dlg===f)f(1)},e=>{if(e.status===404)$('dlg').close()});
+ const f=got=>{if(!r||got!==1&&Date.now()-at>1400){at=Date.now();load()}
+  if(!r){put($('dt'),'Render');put($('ds'),'Loading');put($('db'),'');put($('da'),'');return}
+  const db=$('db'),run=['check','draw','join'].includes(r.state),live=S.renders.find(x=>x.id===id)||r;
+  put($('dt'),rname(r));put($('ds'),`${DOING[r.state]}. ${r.total?`${r.total===1?`Frame ${r.lo}`:`Frames ${r.lo} to ${r.hi}`}${r.size?`, ${r.size[0]} × ${r.size[1]}`:''}${r.fps&&r.total>1?`, ${r.fps} a second`:''}. `:''}${['draw','join','done'].includes(r.state)?rsay({...r,left:live.left})+'.':r.state==='check'?'This takes a few seconds once a machine with Blender is free.':''}`);
+  if(!db._p){db._p=1;db.innerHTML='<div></div><div></div><div></div><div></div>'}
+  const[v,s,w,t]=db.children;
+  put(v,r.video?`<div class="view"><video controls playsinline preload="metadata" src="${shot(r.video)}"></video></div>`:r.pic?`<div class="view"><img src="${shot(r.pic)}" alt="The newest frame"></div>`:run?'<div class="view"><p>The first frames show up here.</p></div>':'');
+  put(s,r.why&&!run&&r.state!=='done'?`<p class="say ${r.state==='ask'?'':'bad'}">${esc(r.why)}</p>`:'');
+  const names=[...new Set(r.pieces.map(p=>p.machine).filter(Boolean))],c=n=>{const m=M(n);return m?cv(m):'--c:var(--mute)'};
+  put(w,r.total>1&&r.pieces.length&&r.state!=='done'?`<div class="reel${r.pieces.length>90?' many':''}">${r.pieces.map(p=>{const k=p.state==='done'||p.state==='pub'?100:p.state==='run'?Math.round((p.p||0)*100):0,q=['wait','cancelled'].includes(p.state)?'w8':p.state==='failed'?'no':'',l=`${PART({...p,part:'piece'})}: ${p.state==='done'||p.state==='pub'?'done on '+p.machine:p.state==='run'?p.machine+', '+k+'%':p.state==='failed'?'failed':'waiting'}`;return`<button class="${q}" style="flex-grow:${p.units};${q?'':c(p.machine)};--p:${k}%" data-job="${p.id}" title="${esc(l)}" aria-label="${esc(l)}"></button>`}).join('')}</div>`:'');
+  put(t,(names.length&&r.total>1?`<div class="who">${names.map(n=>`<span><i style="${c(n)}"></i>${esc(n)}${r.cards[n]?`, ${esc(r.cards[n])}`:''}: ${plural(r.pieces.filter(p=>p.machine===n&&p.state==='done').reduce((a,p)=>a+p.units,0),'frame')}</span>`).join('')}</div>`:'')+(r.last&&run?`<p class="mute" style="margin-top:12px">${esc(r.last)}. It is being done again.</p>`:'')+(r.notes.length?`<ul class="tips">${r.notes.map(n=>`<li>${esc(n)}</li>`).join('')}</ul>`:''));
+  const b=(d,x,k='')=>`<button class="btn ${k}" data-do="render-${d}" data-id="${id}">${x}</button>`,a=(u,x,k='')=>`<a class="btn ${k}" style="display:inline-flex;align-items:center" ${u} download>${x}</a>`;
+  put($('da'),(r.state==='ask'?b('go','Render it anyway','main')+b('stop','Stop'):['stuck','failed','cancelled'].includes(r.state)?b('again',r.state==='failed'?'Try again':'Carry on','main'):'')
+   +(r.video?a(`href="${shot(r.video)}"`,'Download video','main'):'')+(r.done?a(`href="/api/render/frames?id=${id}"`,r.total===1?'Download picture':r.state==='done'?'Download frames':'Download frames so far',r.state==='done'&&!r.video?'main':''):'')
+   +(run?b('stop','Stop'):r.state==='ask'||r.reviewed?'':b('ok',r.state==='done'?'Approve':'Dismiss')))};
+ open(f)};
+const showScene=pid=>open(()=>{const ms=S.ms.filter(m=>m.facts?.tools?.blender!==false);put($('dt'),'Render a scene');put($('ds'),'Your machines share the frames, redo any that fail, and make a video at the end.');
+ $('db').innerHTML=`<label for="r-f">Blender file</label><input id="r-f" class="drop" type="file" accept=".blend"><p class="mute" style="margin-top:6px">First choose File › External Data › Pack Resources in Blender and save, so its textures come along.</p>
+ <label for="r-q">Project</label><input id="r-q" list="r-ql" maxlength="40" autocomplete="off" value="${esc(pid||'')}"><datalist id="r-ql">${S.qs.map(q=>`<option value="${esc(q.id)}">`).join('')}</datalist>
+ <fieldset><legend>Frames</legend><label class="tick"><input type="radio" name="r-n" value="all" checked><span>All of them, as set in the file</span></label><label class="tick"><input type="radio" name="r-n" value="some"><span>Only some</span></label>
+ <div class="two" id="r-s" hidden><input id="r-a" type="number" min="0" inputmode="numeric" placeholder="1" aria-label="First frame"><span>to</span><input id="r-b" type="number" min="0" inputmode="numeric" placeholder="240" aria-label="Last frame"></div></fieldset>
+ ${ms.length>1?`<fieldset><legend>Machines</legend>${ms.map(m=>`<label class="tick"><input type="checkbox" name="r-m" value="${esc(m.id)}" checked><span>${esc(m.id)}${m.off?' <span class="mute">offline, joins in when it is back</span>':''}</span></label>`).join('')}</fieldset>`:''}
+ <label class="tick"><input type="checkbox" id="r-v" checked><span>Make a video from the frames</span></label><p id="n-e" class="bad" role="alert">${S.ms.length&&!ms.length?'None of your machines has Blender. Install it on one first.':''}</p>`;
+ let own=!!pid;$('r-q').oninput=()=>{own=true};
+ $('r-f').onchange=()=>{const f=$('r-f').files[0];if(f&&!own)$('r-q').value=f.name.replace(/\.blend$/i,'').replace(/[^A-Za-z0-9._ -]+/g,' ').replace(/^[ ._-]+/,'').slice(0,40).trim()};
+ for(const x of document.getElementsByName('r-n'))x.onchange=()=>{$('r-s').hidden=document.querySelector('[name=r-n]:checked').value==='all'};
+ put($('da'),'<button class="btn main" data-go="scene-go">Render</button>')},1);
+async function sendScene(b){
+ const err=(t,f)=>{put($('n-e'),esc(t));$('n-e').scrollIntoView({block:'nearest'});f?.focus()};
+ try{
+  const f=$('r-f').files[0],project=$('r-q').value.trim(),some=document.querySelector('[name=r-n]:checked').value==='some',lo=some?parseInt($('r-a').value,10):null,hi=some?parseInt($('r-b').value,10):null,boxes=[...document.getElementsByName('r-m')];
+  if(!f)return err('Choose a Blender file first.',$('r-f'));if(!/\.blend$/i.test(f.name))return err('That is not a Blender file. Its name should end in .blend.',$('r-f'));
+  if(!project)return err('Give the project a name.',$('r-q'));if(some&&!(lo>=0&&hi>=lo))return err('Type the first and the last frame.',$('r-a'));
+  if(boxes.length&&!boxes.some(x=>x.checked))return err('Pick at least one machine.');
+  put($('n-e'),'');b.disabled=true;const[u]=await upload([f],b);b.textContent='Starting…';
+  const d=await api('/api/render',{project,file:f.name,sha:u.sha,lo,hi,video:$('r-v').checked,skip:boxes.filter(x=>!x.checked).map(x=>x.value)});
+  await pull();showR(d.id)}
+ catch(e){if(!$('r-f'))return note('That window was out of date. Open it again.');err('Not started: '+e.message);b.disabled=false;b.textContent='Render'}}
 const PIC=/\.(png|jpe?g|webp|gif)$/i;
 const showJ=id=>{let j=null,at=0;const load=()=>api('/api/job?id='+id).then(d=>{j=d;if($('dlg').open&&dlg===f)f(1)},()=>{});
  const f=got=>{put($('dt'),`${j&&j.label?esc(j.label)+', j':'J'}ob ${id}`);if(!j||got!==1&&Date.now()-at>1400){at=Date.now();load()}if(!j){put($('ds'),'Loading');put($('db'),'');put($('da'),'');return}
@@ -569,8 +628,8 @@ const showJoin=()=>api('/api/key').then(({key})=>open(()=>{put($('dt'),'Connect 
 document.addEventListener('click',e=>{
  if(e.target.closest('[data-close]'))$('dlg').close();
  const b=e.target.closest('button');if(!b)return;const d=b.dataset;
- if(d.do){const j=['cancel','retry','approve','allow','always','refuse','unlock','explain','start-now'].includes(d.do);act(d.do,j?+d.id:d.id);rulesAt=0;if(['approve','forget','remove','allow','always','refuse','close-door'].includes(d.do))$('dlg').close();return}
- if(d.go==='new')return addJob(b);if(d.go==='try')return setAi({try:d.id});if(d.go==='ai-key')return showKey(d.id);if(d.go==='ai-extra')return showExtra();if(d.go==='key-save')return sendKey(b,{key:d.id,value:$('k-v').value.trim()},'Key saved. Set a monthly limit, then pick a model');if(d.go==='key-gone')return sendKey(b,{key:d.id,value:''},'Key removed');if(d.go==='extra-save')return sendKey(b,{extra:$('k-v').value.trim()},'Model added');if(d.go==='door')return showDoor(d.id);if(d.go==='key')return makeKey(b,d.id);if(d.go==='alerts')return alertsOn(b);if(d.go==='ai-on')return setAi({resume:true});if(d.go==='ai-off')return setAi({pause:true});if(d.go==='add'||b.id==='add')return showAdd(d.id);if(d.go==='join'||b.id==='join')return showJoin();
+ if(d.do){const j=['cancel','retry','approve','allow','always','refuse','unlock','explain','start-now'].includes(d.do)||d.do.startsWith('render-');act(d.do,j?+d.id:d.id);rulesAt=0;if(['render-ok','approve','forget','remove','allow','always','refuse','close-door'].includes(d.do))$('dlg').close();return}
+ if(d.render)return showR(+d.render);if(b.id==='scene'||d.go==='scene')return showScene(d.id);if(d.go==='scene-go')return sendScene(b);if(d.go==='new')return addJob(b);if(d.go==='try')return setAi({try:d.id});if(d.go==='ai-key')return showKey(d.id);if(d.go==='ai-extra')return showExtra();if(d.go==='key-save')return sendKey(b,{key:d.id,value:$('k-v').value.trim()},'Key saved. Set a monthly limit, then pick a model');if(d.go==='key-gone')return sendKey(b,{key:d.id,value:''},'Key removed');if(d.go==='extra-save')return sendKey(b,{extra:$('k-v').value.trim()},'Model added');if(d.go==='door')return showDoor(d.id);if(d.go==='key')return makeKey(b,d.id);if(d.go==='alerts')return alertsOn(b);if(d.go==='ai-on')return setAi({resume:true});if(d.go==='ai-off')return setAi({pause:true});if(d.go==='add'||b.id==='add')return showAdd(d.id);if(d.go==='join'||b.id==='join')return showJoin();
  if(d.copy)return void(navigator.clipboard?.writeText(d.copy).then(()=>b.textContent='Copied',()=>note('Select the text to copy it'))??note('Select the text to copy it'));
  if(d.drop)return showDrop(d.drop);if(d.job)return showJ(+d.job);if(d.q)return showQ(d.q);if(d.m)return showM(d.m);
  if(d.f)filter=d.f;else if(d.s)sort=d.s;else if(b.id==='dx')return $('dlg').close();
@@ -578,7 +637,7 @@ document.addEventListener('click',e=>{
  render();const back=d.f?`[data-f=${d.f}]`:d.s?`[data-s=${d.s}]`:null;if(back)document.querySelector(back).focus({preventScroll:true});
 });
 $('dlg').addEventListener('click',e=>{if(e.target===$('dlg')&&dlg)$('dlg').close()});
-$('dlg').addEventListener('close',()=>{dlg=null});
+$('dlg').addEventListener('close',()=>{if(!$('dlg').open)dlg=null});
 function route(){const h=location.hash.slice(1);view=VIEWS[h]?h:'fleet';for(const k in VIEWS)$('v-'+k).hidden=k!==view;$('title').textContent=VIEWS[view];
  for(const a of $('nav').children)a.dataset.v===view?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current');render()}
 

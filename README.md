@@ -4,6 +4,7 @@ Turn the computers you already own into one small render farm and job runner. On
 
 ![The Gridopia dashboard, with three machines sharing work from three projects](dashboard.jpg)
 
+- **One click renders a Blender scene.** Drop in a `.blend` file. Your machines split the frames, redo any that fail, and join them into a video.
 - **Jobs go to the right machine.** Gridopia times each kind of job on each machine and picks the one that should finish soonest. It skips machines without the graphics card or program a job needs.
 - **Watch everything live.** See each machine's load, memory, temperature and disk space, and which Claude Code, Codex and Antigravity sessions are working or stuck.
 - **Ask in plain words.** An optional AI team turns "render frames 1 to 200, but leave my laptop free" into jobs. Use plans you already have, pay by use with a limit, or run a local model.
@@ -41,7 +42,7 @@ This is a young project. So far it has run on an Apple laptop, an Ubuntu machine
 
 2. Open the address it prints and sign in. The password is in `data/secrets.json`.
 3. Click **Connect a machine** and run the command it shows on each computer, including the server if it should do work. Paste the machine key when asked. Later, `python3 agent.py` is enough.
-4. Click **Add a job**. Try `echo hello > out/hello.txt`. The file shows up under **Review**.
+4. Click **Render a scene** and choose a Blender file. No Blender? Click **Add a job** and try `echo hello > out/hello.txt`. The file shows up under **Review**.
 
 Options for `agent.py`:
 
@@ -57,6 +58,24 @@ Options for `agent.py`:
 
 **To update**, run `git pull` on the server and restart it. Then replace `agent.py` on each machine. A reporter started with `--startup on` runs its own copy, `~/.gridopia/agent.py`, and restarts by itself with the new one once it has no jobs.
 
+## Render a scene
+
+Click **Render a scene**, choose a `.blend` file, and pick the frames. Gridopia does the rest:
+
+1. **Checks the file** in Blender. If textures are not packed or physics is not baked, it says so and waits for you.
+2. **Tries one frame on each free machine** to learn the pace, then cuts the rest into pieces of about 90 seconds.
+3. **Does failed pieces again**, up to three times, on another machine if there is one. A machine that fails twice without finishing anything is left out. If a machine drops out, only the piece it was working on is done again.
+4. **Joins the frames** into an MP4. You can also download all the frames.
+
+Good to know:
+
+- Only Blender is needed, on each machine that should help. Use the same version everywhere if you can: a file saved in a newer version may not open in an older one.
+- In Blender, choose **File > External Data > Pack Resources** and save first, so the textures come along.
+- It picks the graphics card for Cycles by itself, or the processor on machines without one.
+- Frames are 8-bit PNG. The video has no sound.
+- Scripts inside the scene are not run.
+- Each machine keeps a copy of the scene for up to two days, so it isn't sent again for every piece.
+
 ## Jobs
 
 A job is one command. It runs in its own empty folder, next to any files you attach. Whatever it writes to `out/` is sent back, checked, and shown under **Review**. Use the command style of the machine it runs on: `sh` on Mac and Linux, `cmd` on Windows.
@@ -67,11 +86,11 @@ You can add jobs from the dashboard or from the command line:
 python3 submit.py --project shorts --on metal --file scene.blend "blender -b scene.blend -o out/f_#### -F PNG -s 1 -e 24 -a"
 ```
 
-For Blender:
+To run Blender yourself, for anything **Render a scene** doesn't cover:
 
 - Pack textures into the scene first (**File > External Data > Pack Resources**), since only attached files travel.
 - Cycles uses the graphics card only if you ask. Add `-- --cycles-device METAL`, `HIP` or `OPTIX` to the very end.
-- One job runs on one machine. To share an animation, add a job for each range of frames.
+- One job runs on one machine.
 
 For a progress bar, a command can print `PROGRESS 0.4` or `40%`. Blender jobs with `-s` and `-e` get one by themselves.
 
@@ -151,6 +170,7 @@ Nobody has audited this code. If you find a security problem, please report it p
 | `server.py` | Keeps the queue, hands out jobs, stores results, serves the dashboard |
 | `agent.py` | The reporter that runs on each machine |
 | `dashboard.html` | The dashboard |
+| `scenes.py`, `in_blender.py` | Render a scene. The second one runs inside Blender |
 | `submit.py` | Adds a job from the command line |
 | `gridopia.py` | Lets a project's AI send jobs |
 | `ai.py`, `rules.py`, `alerts.py` | The AI team, the rules for asking first, and phone alerts |

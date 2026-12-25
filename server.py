@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
-import ai, alerts, rules
+import ai, alerts, rules, scenes
 
 HERE = Path(__file__).resolve().parent
 OFFLINE = 15      # seconds without a report before a machine shows as offline
@@ -42,6 +42,8 @@ create table if not exists requests(id integer primary key autoincrement, at rea
 create table if not exists calls(id integer primary key autoincrement, at real, role text, model text, secs real, tokens int default 0, note text default '', ok int default 0);
 create table if not exists doors(project text primary key, hash text, made real, used real default 0);
 create table if not exists uploads(project text, sha text, primary key(project, sha));
+create table if not exists renders(id integer primary key autoincrement, project text, label text, name text, sha text, lo int, hi int, video int, skip text default '[]',
+  state text, why text default '', info text default '{}', created real, began real, finished real, reviewed int default 0);
 create table if not exists checked(id text primary key, at real);
 create index if not exists jobs_state on jobs(state, reviewed);
 '''
@@ -49,7 +51,8 @@ ADDED = (('machines', 'facts', "text default '{}'"), ('jobs', 'units', 'int defa
          ('jobs', 'source', "text default 'you'"), ('jobs', 'lock', "text default ''"), ('jobs', 'ask', "text default ''"), ('jobs', 'known', 'int default 0'),
          ('jobs', 'req', 'int default 0'), ('jobs', 'avoid', "text default '[]'"), ('jobs', 'prefer', "text default ''"), ('jobs', 'start', 'real default 0'), ('jobs', 'fixes', 'int default 0'), ('jobs', 'note', "text default ''"),
          ('calls', 'via', "text default ''"), ('calls', 'cost', 'real default 0'),
-         ('jobs', 'label', "text default ''"), ('jobs', 'door', 'int default 0'))   # door: sent with a project's own key. label: which part of the project it belongs to. These are columns newer than the first version
+         ('jobs', 'label', "text default ''"), ('jobs', 'door', 'int default 0'),
+         ('jobs', 'scene', 'int default 0'), ('jobs', 'part', "text default ''"), ('jobs', 'lo', 'int default 0'))   # door: sent with a project's own key. label: which part of the project it belongs to. These are columns newer than the first version
 
 
 class Bad(Exception):
@@ -100,6 +103,8 @@ class Gridopia:
         self.batches = {}   # project: how its current run of jobs is going, for alerts
         self.alerts = alerts.Alerts(self.data, self.device_gone)
         self.team = ai.Team(self)
+        self.scenes = scenes.Scenes(self)
+        self.db.execute('create index if not exists jobs_scene on jobs(scene)')
         # Machines get a fresh grace period when the server restarts, so running jobs carry on.
         self.db.execute("update machines set seen=? where id in(select machine from jobs where state in('run','pub'))", (time.time(),))
 
@@ -117,6 +122,21 @@ class Gridopia:
     def say(self, t):
         self.run('insert into log(at,t) values(?,?)', time.time(), t)
         self.run('delete from log where id<=(select max(id) from log)-500')
+
+    def keep(self, data):
+        """Store a file for jobs to use, and return its fingerprint."""
+        sha = hashlib.sha256(data).hexdigest()
+        if not (self.data / 'inputs' / sha).exists():
+            tmp = self.data / 'tmp' / secrets.token_hex(12)
+            tmp.write_bytes(data)
+            os.replace(tmp, self.data / 'inputs' / sha)
+        return sha
+
+    def drop(self, shas):
+        """Delete these files, except the ones a job or a render still uses."""
+        kept = {f['sha'] for j in self.all("select files from jobs where files!='[]'") for f in json.loads(j['files'])} | {r['sha'] for r in self.all('select sha from renders')}
+        for sha in shas - kept:
+            (self.data / 'inputs' / sha).unlink(missing_ok=True)
 
     def machine(self, i):
         m = self.one('select * from machines where id=?', i)
@@ -138,6 +158,8 @@ class Gridopia:
 
     def count(self, j, state, quiet=False):
         """Note a finished job. The first failure alerts at once; the rest waits until the project goes quiet."""
+        if j['scene']:   # a render speaks for its pieces
+            return
         b = self.batches.setdefault((j['project'], j['label']), {'name': called(j), 'since': j['started'] or time.time(), 'done': 0, 'failed': 0})
         b[state] += 1
         b['at'] = time.time()
@@ -189,7 +211,10 @@ class Gridopia:
         wait = self.all("select * from jobs where state='wait' and start<=? order by id", now)
         self.run("update jobs set why='waiting for its start time' where state='wait' and start>? and why!='waiting for its start time'", now)
         active = self.all("select project,label,machine,slots,cmd,units,p,started from jobs where state='run'")
-        speeds = {(s['project'], s['kind'], s['machine']): s['secs'] for s in self.all('select * from speeds')}
+        speeds, runs = {}, {}
+        for s in self.all('select * from speeds'):
+            k = s['project'], s['kind'], s['machine']
+            speeds[k], runs[k] = s['secs'], s['n']
         facts = {m['id']: json.loads(m['facts'] or '{}') for m in ms}
         used, load = collections.Counter(), collections.Counter()
         for j in active:
@@ -230,7 +255,8 @@ class Gridopia:
             wanted = lambda m: any(o['need'] in json.loads(m['takes']) for o in wait if o is not j and o['need'] not in ('any', 'CPU') and o['project'] not in paused)
             m = min(ok, key=lambda m: (tight(m), known.get(m['id'], guess), wanted(m) and j['need'] in ('any', 'CPU'), used[m['id']] / m['slots'], [-x for x in power(j, m)]))
             here = known.get(m['id'])
-            if here and now - j['created'] < here:   # never wait longer than doing it here would take
+            tried = not j['scene'] or runs[j['project'], work(j), m['id']] > 1 if here else False   # one frame is not enough to call a machine slow
+            if here and tried and now - j['created'] < here:   # never wait longer than doing it here would take
                 for o in able:
                     if o not in ok and not tight(o) and o['id'] in known and busy.get(o['id']) is not None and busy[o['id']] + known[o['id']] < here * .8:
                         busy[o['id']] += known[o['id']]
@@ -286,7 +312,8 @@ class Gridopia:
             busy[m['id']] = None if t is None or was is None else max(was, t)
             self.run("update jobs set state='run',machine=?,tries=tries+1,p=null,sent=0,size=0,tail='',why='',pick=?,started=?,finished=null,code=null where id=?", m['id'], pick, now, j['id'])
             self.last_start = now
-            self.say(f"{called(j)}, job {j['id']} started on {m['id']}")
+            if not j['scene']:
+                self.say(f"{called(j)}, job {j['id']} started on {m['id']}")
         for j in wait:
             can = [m for m in ms if fits(j, m)]
             why = ('project is paused' if j['project'] in paused else held[j['id']] if j['id'] in held else
@@ -299,7 +326,7 @@ class Gridopia:
         """Return a machine's unfinished jobs to the queue."""
         js = self.all("select * from jobs where machine=? and state in('run','pub')", m)
         for j in js:
-            if count and j['tries'] >= MAX_TRIES:
+            if count and j['tries'] >= (scenes.DROPS if j['scene'] else MAX_TRIES):
                 self.run("update jobs set state='failed',finished=?,why=? where id=?", time.time(), f'lost its machine {MAX_TRIES} times', j['id'])
                 self.say(f"{called(j)}, job {j['id']} failed: it lost its machine {MAX_TRIES} times")
                 self.count(j, 'failed')
@@ -317,6 +344,7 @@ class Gridopia:
                     if m['id'] not in self.dropped:
                         self.dropped[m['id']] = time.time()
                         self.alert(f"{m['id']} dropped out", 'It stopped responding while it was working. Its jobs went back in the queue.', 'machines', f"{m['id']} dropped")
+                self.scenes.tick()
                 self.dispatch()
                 self.wrap_up()
 
@@ -375,7 +403,7 @@ class Gridopia:
             self.run('update machines set clear=0 where id=?', name)
         return {'clear': clear, 'think': self.team.hand(name, b.get('thinking') or []),
                 'stop': [i for i, t in have.items() if i not in mine or mine[i]['tries'] != t],
-                'start': [{'id': j['id'], 'try': j['tries'], 'project': j['project'], 'cmd': for_windows(j['cmd']) if b.get('os') == 'Windows' else j['cmd'], 'files': json.loads(j['files']), 'lock': j['lock'] if (b.get('facts') or {}).get('lock') else ''}
+                'start': [{'id': j['id'], 'try': j['tries'], 'project': j['project'], 'cmd': (for_windows(j['cmd']) if b.get('os') == 'Windows' else j['cmd']) + (' cpu' if j['part'] == 'piece' and takes == ['CPU'] else ''), 'files': json.loads(j['files']), 'lock': j['lock'] if (b.get('facts') or {}).get('lock') else ''}
                           for j in mine.values() if j['id'] not in have]}
 
     def watch_over(self, name, now, before, disk):
@@ -402,8 +430,11 @@ class Gridopia:
         """Remember how long this kind of job takes on this machine. The latest few runs count most."""
         k = j['project'], work(j), j['machine']
         old = self.one('select * from speeds where project=? and kind=? and machine=?', *k) or {'n': 0, 'secs': 0}
-        n, each = old['n'] + 1, secs / (j['units'] or 1)
-        self.run('insert or replace into speeds values(?,?,?,?,?,?)', *k, n, old['secs'] + (each - old['secs']) / min(n, 5), 'frame' if j['units'] else '')
+        n, each, weight = old['n'] + 1, secs / (j['units'] or 1), min(old['n'] + 1, 5)
+        if j['scene'] and (pace := scenes.reading(j['tail'])):   # starting Blender takes a while, which says little about the frames
+            each = pace['secs'] + max(0, secs - pace['secs'] * j['units']) / max(10, j['units'])
+            weight = 1 if n == 2 else weight   # the first try was a single frame, so a real piece replaces it
+        self.run('insert or replace into speeds values(?,?,?,?,?,?)', *k, n, old['secs'] + (each - old['secs']) / weight, 'frame' if j['units'] else '')
 
     def finish(self, b):
         j = self.claim(b)
@@ -413,8 +444,11 @@ class Gridopia:
             if j['state'] == 'run':
                 self.run('delete from outputs where job=?', j['id'])
                 self.run("update jobs set state='pub',p=0,size=?,tail=? where id=?", int(b['size']), tail, j['id'])
-                self.learn(j, now - j['started'])
-                self.say(f'{what} finished on {who}, publishing')
+                self.learn({**j, 'tail': tail}, now - j['started'])
+                if not j['scene']:
+                    self.say(f'{what} finished on {who}, publishing')
+        elif j['scene']:
+            self.scenes.ended(j, b['state'] == 'done', str(b.get('why') or 'failed')[:300], b.get('code'), tail)
         elif b['state'] == 'done':
             o = self.one('select count(*) n, coalesce(sum(size),0) s from outputs where job=?', j['id'])
             self.run("update jobs set state='done',p=1,code=0,finished=?,size=?,frames=? where id=?", now, o['s'], o['n'], j['id'])
@@ -529,6 +563,10 @@ class Gridopia:
 
     def act(self, b):
         do, i = b.get('do'), b.get('id')
+        if str(do).startswith('render-'):
+            self.scenes.act(do, i, need)
+            self.dispatch()
+            return {}
         if do == 'pause':
             p = self.one('select * from projects where id=?', i)
             need(p, 'No such project', 404)
@@ -542,6 +580,8 @@ class Gridopia:
             self.run('begin')
             self.run('delete from outputs where job in(select id from jobs where project=?)', i)
             self.run('delete from jobs where project=?', i)
+            shas = {r['sha'] for r in self.all('select sha from renders where project=?', i)}
+            self.run('delete from renders where project=?', i)
             self.run('delete from projects where id=?', i)
             self.run('delete from speeds where project=?', i)
             self.run('delete from doors where project=?', i)   # or its AI would bring it straight back
@@ -549,9 +589,7 @@ class Gridopia:
             self.run('commit')
             for j in js:
                 shutil.rmtree(self.data / 'store' / str(j['id']), ignore_errors=True)
-            kept = {f['sha'] for j in self.all('select files from jobs') for f in json.loads(j['files'])}
-            for sha in {f['sha'] for j in js for f in json.loads(j['files'])} - kept:
-                (self.data / 'inputs' / sha).unlink(missing_ok=True)
+            self.drop(shas | {f['sha'] for j in js for f in json.loads(j['files'])})
             self.say(f"{i} removed, with {plural(len(js), 'job')} and their files")
         elif do == 'close-door':
             need(self.run('delete from doors where project=?', i).rowcount, 'That project has no key', 404)
@@ -628,9 +666,12 @@ class Gridopia:
                 self.say(f"{'Approved' if j['state'] == 'done' else 'Dismissed'} {what}")
         elif do == 'approve-all':
             n = self.run("update jobs set reviewed=1 where state='done' and reviewed=0").rowcount
-            self.say(f"Approved {plural(n, 'render')}")
+            n += self.run("update renders set reviewed=1 where state='done' and reviewed=0").rowcount
+            self.say(f"Approved {plural(n, 'result')}")
         else:
             raise Bad('Unknown action')
+        if do in ('cancel', 'retry') and j['scene']:
+            self.scenes.settle(self.scenes.get(j['scene']))
         self.dispatch()
         return {}
 
@@ -639,13 +680,15 @@ class Gridopia:
         ms = [{'id': m['id'], 'takes': json.loads(m['takes']), 'slots': m['slots'], 'os': m['os'], 'util': m['util'], 'what': m['what'], 'disk': json.loads(m['disk']), 'scratch': m['scratch'],
                'lost': now - m['seen'] > OFFLINE, 'off': bool(m['off']), 'res': bool(m['reserved']), 'hist': list(self.hist[m['id']]), 'pos': m['pos'], 'facts': json.loads(m['facts'] or '{}')}
               for m in self.all('select * from machines where uid is not null order by pos')]
-        jobs = self.all("select id,project q,label,need,slots,pin,machine m,state,p,sent,size,why,started,lock,start from jobs where state in('wait','run','pub') order by id limit 2000")
+        jobs = self.all("select id,project q,label,need,slots,pin,machine m,state,p,sent,size,why,started,lock,start,scene,part,lo,units from jobs where state in('wait','run','pub') order by id limit 2000")
         live = {j['q'] for j in jobs}
         doors = {d['project']: {'made': d['made'], 'used': d['used']} for d in self.all('select * from doors')}
         qs = [{'id': p['id'], 'paused': bool(p['paused']), 'pos': p['pos'], 'door': doors.get(p['id'])} for p in self.all('select * from projects order by pos')
               if p['id'] in live or p['paused'] or p['id'] in doors or now - (p['used'] or 0) < 86400]
         rev = self.all("select id,project q,label,machine m,state,why,frames,size,finished from jobs where state in('done','failed') and reviewed=0 order by finished desc limit 300")
         n = self.one("select count(*) n from jobs where state in('done','failed') and reviewed=0")['n']
+        renders = self.scenes.recent()
+        n += sum(r['state'] == 'done' and not r['reviewed'] for r in renders)
         size = {r['p']: r['s'] for r in self.all('select project p, sum(o.size) s from outputs o join jobs on jobs.id=o.job group by project')}
         ps = [{'id': p['id'], 'jobs': p['n'], 'size': size.get(p['id'], 0), 'used': p['used']}
               for p in self.all('select id,used,(select count(*) from jobs where project=projects.id) n from projects order by used')]
@@ -656,7 +699,7 @@ class Gridopia:
         day = {r['machine']: r['n'] for r in self.all("select machine,count(*) n from jobs where state='done' and finished>? and machine is not null group by machine", now - 86400)}
         bad = [f"{n} dropped out while it was working" for n in self.dropped] + [f"{a['title'] or a['folder'] or a['kind']} stopped on {m['id']}: {a['why']}" for m in ms for a in m['agents'] if a['state'] == 'error']
         bad += [f"{m['id']} is almost out of disk space" for m in ms if not m['lost'] and m['disk'][1] - m['disk'][0] < LITTLE]
-        return {'now': now, 'day': day, 'bad': bad, 'ms': ms, 'qs': qs, 'ps': ps, 'speeds': speeds, 'asks': asks, 'jobs': jobs, 'rev': rev, 'revn': n, 'log': self.all('select at,t from log order by id desc limit 120'),
+        return {'now': now, 'day': day, 'bad': bad, 'ms': ms, 'qs': qs, 'ps': ps, 'speeds': speeds, 'asks': asks, 'renders': renders, 'jobs': jobs, 'rev': rev, 'revn': n, 'log': self.all('select at,t from log order by id desc limit 120'),
                 'free': shutil.disk_usage(self.data).free, 'ver': self.one('select count(*) n from outputs')['n'], 'last': self.last_start}
 
 
@@ -799,11 +842,26 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_file(self, path, ctype, head=()):
         with open(path, 'rb') as f:
-            self.send_response(200)
-            for k, v in (('Content-Type', ctype), ('Content-Length', os.fstat(f.fileno()).st_size), ('X-Content-Type-Options', 'nosniff'), ('Cache-Control', 'private, no-cache'), *head):
+            size = os.fstat(f.fileno()).st_size
+            part = re.fullmatch(r'bytes=(\d*)-(\d*)', self.headers.get('Range') or '')   # Safari only plays a video it can fetch in parts
+            a, z = 0, size - 1
+            if part and (part[1] or part[2]):
+                a = int(part[1]) if part[1] else max(0, size - int(part[2]))
+                z = min(z, int(part[2])) if part[1] and part[2] else z
+                if a > z:
+                    return self.reply({'error': 'No such part'}, 416, head=[('Content-Range', f'bytes */{size}')])
+                head = (*head, ('Content-Range', f'bytes {a}-{z}/{size}'))
+            else:
+                part = None
+            self.send_response(206 if part else 200)
+            for k, v in (('Content-Type', ctype), ('Accept-Ranges', 'bytes'), ('Content-Length', z - a + 1), ('X-Content-Type-Options', 'nosniff'), ('Cache-Control', 'private, no-cache'), *head):
                 self.send_header(k, str(v))
             self.end_headers()
-            shutil.copyfileobj(f, self.wfile, 1 << 20)
+            f.seek(a)
+            left = z - a + 1
+            while left and (c := f.read(min(left, 1 << 20))):
+                self.wfile.write(c)
+                left -= len(c)
 
     def handle_any(self):
         F, u = self.gridopia, urlsplit(self.path)
@@ -899,6 +957,24 @@ class Handler(BaseHTTPRequestHandler):
                 j['outputs'] = F.all('select path,size from outputs where job=? order by path limit 500', j['id'])
             j['files'] = json.loads(j['files'])
             return self.reply(j)
+        if route == 'POST /api/render':
+            b = self.body()
+            with F.lock:
+                return self.reply(F.scenes.start(b, need, NAME.fullmatch, SHA.fullmatch))
+        if route in ('GET /api/render', 'GET /api/render/frames'):
+            with F.lock:
+                r = F.scenes.get(int(q['id']))
+                need(r, 'No such render', 404)
+                if route == 'GET /api/render':
+                    return self.reply(F.scenes.show(r))
+                frames = F.scenes.frames(r)
+            need(frames, 'No frames yet', 404)
+            self.send_response(200)   # its size isn't known up front, so closing the connection marks the end
+            for k, v in (('Content-Type', 'application/zip'), ('Content-Disposition', f"attachment; filename*=UTF-8''{quote(r['name'])}-frames.zip"), ('Cache-Control', 'private, no-store'), ('Connection', 'close')):
+                self.send_header(k, v)
+            self.end_headers()
+            self.close_connection = True
+            return scenes.zipped(frames, F.data / 'store', self.wfile)
         if route == 'GET /api/ai':
             with F.lock:
                 return self.reply(F.team.show())
