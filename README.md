@@ -26,7 +26,7 @@ Turn the computers you already own into one small render farm and job runner. On
 |---|---|---|---|
 | macOS | Yes | Yes | Yes |
 | Linux | Yes | Yes | Yes, with `bubblewrap` |
-| Windows | Not tested | Yes | No, so new commands ask first |
+| Windows | Yes | Yes | No, so new commands ask first |
 
 This is a young project. So far it has run on an Apple laptop, an Ubuntu machine and a Windows PC with an AMD card. The code for NVIDIA cards is there, but has not been tested.
 
@@ -40,7 +40,17 @@ This is a young project. So far it has run on an Apple laptop, an Ubuntu machine
    python3 server.py --tailscale
    ```
 
-   To try it on one computer first, leave out `--tailscale`.
+   On Windows, use PowerShell:
+
+   ```powershell
+   git clone https://github.com/MrLuna874/gridopia.git
+   cd gridopia
+   py server.py --tailscale
+   ```
+
+   To try it on one computer first, leave out `--tailscale`. Without Git, choose **Code > Download ZIP** at the top of this page, unzip it and open that folder instead.
+
+   Everywhere else in this guide, write `py` instead of `python3` on Windows. If it doesn't know `py`, write `python`.
 
 2. Open the address it prints and sign in. The password is in `data/secrets.json`.
 3. Click **Connect a machine** and run the line it shows on each computer, including the server if it should do work. That connects it, and starts it by itself from then on. The code in the line works once, for 15 minutes.
@@ -56,7 +66,7 @@ Options for `agent.py`. The reporter keeps its own copy in `~/.gridopia/`, and c
 | `--agents off` | Doesn't show this machine's AI sessions in the dashboard |
 | `--startup off` | Stops starting by itself. `on` brings it back |
 
-**To start the server at boot on Linux**, change the user, folder and name in the two `.service` files, copy them to `/etc/systemd/system/`, then run `sudo systemctl enable --now gridopia-server`. The other file does the same for the reporter, if you would rather not have it run under your sign-in.
+**To start the server at boot on Linux**, change the user, folder and name in the two `.service` files, copy them to `/etc/systemd/system/`, then run `sudo systemctl enable --now gridopia-server`. The other file does the same for the reporter, if you would rather not have it run under your sign-in. On a Mac or Windows, start the server again yourself after a restart.
 
 **To update**, run `git pull` on the server and restart it. Then open **Machines** and click **Update**. Each machine finishes its jobs, checks that the new reporter starts there, then switches to it. If it doesn't start, the machine keeps the old one and says why. Reporters from before December 25, 2026 can't do this, so run the line from **Connect a machine** on those once.
 
@@ -166,6 +176,16 @@ The AI working in one of your projects, such as Claude Code, can send its own jo
 
 A key only opens its own project. It can't approve anything, or see your own jobs or other projects. Its new commands run locked in, and risky ones wait for your yes.
 
+## Hours
+
+The **Hours** page shows how long each machine and project was busy over the last 24 hours, 7 days, 30 days, or since the start.
+
+- **Machines** count time with at least one job running, so two jobs at once count once.
+- **Projects** add up their machines: two machines working for an hour count as two hours. Jobs with a label are listed under theirs.
+- Failed, cancelled and repeated tries count, since the machine was busy with them. Waiting, paused jobs and sending files don't.
+- A machine that drops out is counted up to its last report.
+- Deleting old results or removing a project keeps the time. A removed project's time shows without its name.
+
 ## Backups and old results
 
 The server backs up its queue, history and settings once a day, checks the copy, and keeps the last 14 days in `data/backups`. You can see the last one, make one now, or download it under **Storage**. If you save finished files to a folder, a copy also goes there once a week, because a backup on the same disk is lost if that disk dies.
@@ -208,7 +228,7 @@ Alerts are encrypted, so the company that delivers them can't read them.
 - **The lock** uses the Mac's built-in sandbox, or bubblewrap on Linux. It stops a command from writing outside its folder, using the internet and reading personal files. It doesn't limit memory, processor time or disk space. Each reporter tests its lock when it starts, and gets no locked jobs if the test fails.
 - **If you allow a job, it runs without the lock.** Reading a command only decides when to ask you, and a command can hide what it does.
 - **Traffic** is encrypted by Tailscale. The server itself speaks plain HTTP.
-- **AI sessions:** each reporter reads the end of the session files that Claude Code and Codex keep, and sends your server only the title, folder name and state. Turn it off with `--agents off`.
+- **AI sessions:** each reporter reads the end of the session files that Claude Code and Codex keep, and sends your server only the title, folder name, state, times and the kind of thing it is doing, such as "running a command", never what was said, which command or which file. For Antigravity it reads the app's own list of conversations. Turn it off with `--agents off`.
 
 Nobody has audited this code. If you find a security problem, please report it privately under the repo's **Security** tab instead of opening an issue.
 
@@ -220,6 +240,7 @@ Nobody has audited this code. If you find a security problem, please report it p
 | `agent.py` | The reporter that runs on each machine |
 | `dashboard.html` | The dashboard |
 | `upkeep.py` | Daily backups, putting one back, and deleting old results if you ask for it |
+| `hours.py` | How long each project and machine was busy |
 | `scenes.py`, `in_blender.py` | Render a scene. The second one runs inside Blender |
 | `submit.py` | Adds a job from the command line |
 | `gridopia.py` | Lets a project's AI send jobs |

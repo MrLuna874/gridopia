@@ -30,7 +30,7 @@ svg{display:block}
 .top{border-bottom:1px solid var(--line)}
 .top .wrap{display:flex;align-items:center;gap:clamp(16px,3vw,36px)}
 .brand{display:flex;gap:10px;align-items:center;font-weight:600;font-size:18px;letter-spacing:-.01em;flex:none}
-nav{display:flex;overflow-x:auto;scrollbar-width:none;gap:clamp(16px,2.4vw,30px);flex:1}
+nav{display:flex;overflow-x:auto;scrollbar-width:none;gap:clamp(16px,1.6vw,28px);flex:1}
 nav a{display:flex;align-items:center;gap:7px;height:60px;color:var(--mute);border-bottom:2px solid transparent;flex:none}
 nav a:focus-visible{outline-offset:-3px}nav a:hover{color:var(--ink)}nav a[aria-current]{color:var(--ink);border-color:var(--lamp)}nav a[aria-current] svg{color:var(--lamp)}
 .head{display:flex;align-items:center;height:156px;gap:20px;border-bottom:1px solid var(--line)}
@@ -128,8 +128,16 @@ nav .n{font-style:normal;font-size:12px;font-weight:600;line-height:18px;min-wid
 .wrong{border-color:var(--bad);color:var(--bad)}
 .m .vit{flex:0 0 calc(100% - 80px);font-size:13px;color:var(--mute);margin:-6px 0 0 80px;white-space:normal}.m{flex-wrap:wrap}.m .nm{min-width:0}
 .vits{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px 20px}.vits span{color:var(--mute);font-size:13px}.vits b{display:block;color:var(--ink);font-size:15px}.vits .track{margin-top:4px}.rm>:nth-child(6){grid-column:1/-1}
-.rg{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) 190px}.rg b{overflow-wrap:anywhere}.rd{grid-template-columns:130px minmax(0,1fr) 90px}.rd .track{height:12px;margin:0}
+.rg{grid-template-columns:minmax(0,1fr) auto}.rg b{overflow-wrap:anywhere}.rd{grid-template-columns:130px minmax(0,1fr) 90px}.rd .track{height:12px;margin:0}
 .send{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) auto;gap:10px 14px;align-items:end;padding-block:14px;border-bottom:1px solid var(--line)}.send label{color:var(--mute);font-size:13px}.rv2{grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) auto}.rv2 span{overflow-wrap:anywhere}@media(max-width:600px){.send,.rv2{grid-template-columns:minmax(0,1fr)}.send .btn,.rv2 .btn{justify-self:start}}
+.rh{grid-template-columns:minmax(0,190px) minmax(0,1fr) 130px}.rh b{overflow-wrap:anywhere}.rh>:last-child{text-align:right}.rh .track{height:12px;margin:0;display:flex;gap:2px;background:none}.rh .track i{border-radius:2px;min-width:2px}.rh.sm{padding-block:8px}.rh.sm .track{height:6px}.rh.sm>:first-child{padding-left:16px;color:var(--mute)}#v-hours .lede{flex-wrap:wrap}#v-hours .lede+div p{margin:14px 0 0}@media(max-width:640px){.rh{grid-template-columns:minmax(0,1fr) auto}.rh>:nth-child(2){grid-column:1/-1;order:9}}
+.sum{margin:22px 0 0;font-size:20px;color:var(--mute)}.sum b{font-weight:600;color:var(--ink)}.sum b.lamp{color:var(--lamp)}.sum i{margin:0 10px;font-style:normal}
+.ags{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:14px}
+.ag.row{grid-template-columns:38px minmax(0,1fr);grid-template-rows:1fr auto;gap:14px;align-items:start;padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+.ag b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:16px;line-height:1.3;overflow-wrap:anywhere;margin-bottom:3px}.proj{color:var(--ink)}
+.ag>:last-child{grid-column:1/-1;display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;padding-top:12px;border-top:1px solid var(--line)}.do{display:flex;align-items:center;gap:8px;font-weight:500}.do .dot{background:var(--lamp);animation:pulse 2s infinite}
+.ag .wl{fill:var(--wall2)}.ag rect{fill:var(--pane)}.ag .l{fill:var(--on);animation:win 5s steps(1) infinite}@keyframes win{55%{fill:var(--pane)}80%{fill:var(--on)}}
+.ag[data-st=error]{border-color:var(--bad)}.ag[data-st=error] .do{color:var(--bad)}.ag[data-st=error] .l{fill:var(--bad);animation:none}.ag[data-st=asking]{border-color:var(--lamp)}.ag[data-st=asking] .do{color:var(--lamp)}.ag[data-st=asking] .l{animation:none}
 #v-storage .lede{flex-wrap:wrap}#v-storage .lede>span:first-child{flex:1 1 260px;min-width:0}#v-storage .lede select{width:auto;max-width:100%;margin:0}
 .tick{display:flex;gap:10px;align-items:flex-start;color:var(--ink)}.tick input{width:18px;height:18px;min-height:0;flex:none;margin:2px 0 0;accent-color:var(--lamp)}
 input,textarea{display:block;width:100%;min-height:44px;margin-top:4px;font:inherit;font-size:16px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:7px;padding:10px}
@@ -160,7 +168,7 @@ fieldset{border:0;padding:0;margin:14px 0 0}legend{color:var(--mute);padding:0}f
 .stats{grid-template-columns:1fr 1fr}.act{grid-column:1/-1;text-align:left;display:flex;gap:16px;align-items:center;justify-content:space-between}
 .stage{grid-template-columns:minmax(0,132fr) minmax(48px,66fr) minmax(0,170fr)}
 .q svg{display:none}.q b{font-size:13px;white-space:normal;line-height:1.25}
-.m{gap:0 8px}.m .vit{flex-basis:100%;margin:2px 0 0;font-size:12px}.vits{grid-template-columns:repeat(3,minmax(0,1fr))}.rg{grid-template-columns:minmax(0,1fr) auto}.rg>:nth-child(2){grid-row:2}.rd{grid-template-columns:80px minmax(0,1fr) 60px}.m .tile{width:34px;height:40px}.m .nm .sub,.m .st .sub{display:none}
+.m{gap:0 8px}.m .vit{flex-basis:100%;margin:2px 0 0;font-size:12px}.vits{grid-template-columns:repeat(3,minmax(0,1fr))}.rg{grid-template-columns:minmax(0,1fr)}.rd{grid-template-columns:80px minmax(0,1fr) 60px}.m .tile{width:34px;height:40px}.m .nm .sub,.m .st .sub{display:none}
 .m .nm{flex:1 1 60%}.m .st{position:static;margin:-20px 0 0 42px;text-align:left}.m .nm{padding-bottom:20px}
 .rm{grid-template-columns:minmax(0,1fr) 80px}.rm>:nth-child(2),.rm>:nth-child(3){display:none}
 .rs{grid-template-columns:minmax(0,1fr) auto}.rs .track{grid-column:1/-1;grid-row:2}.rs .sub{grid-row:3}.rs .btn{grid-row:1;grid-column:2}
@@ -182,7 +190,7 @@ fieldset{border:0;padding:0;margin:14px 0 0}legend{color:var(--mute);padding:0}f
     <a class="ask wrong" id="wrong" href="#machines" hidden></a>
     <div class="stats">
       <dl><dt>Running jobs</dt><dd id="s-run"></dd></dl><dl><dt>Queued jobs</dt><dd id="s-wait"></dd></dl>
-      <dl><dt>Publishing</dt><dd id="s-pub"></dd></dl><dl><dt>Slots in use</dt><dd id="s-slot"></dd></dl><dl><dt>AI agents working</dt><dd><a href="#machines" id="s-ai"></a></dd></dl>
+      <dl><dt>Publishing</dt><dd id="s-pub"></dd></dl><dl><dt>Slots in use</dt><dd id="s-slot"></dd></dl><dl><dt>AI agents working</dt><dd><a href="#agents" id="s-ai"></a></dd></dl>
       <div class="act"><button class="btn main" id="scene">Render a scene</button><br><button class="link" id="add">Add a job +</button><br><a class="link" href="#ai">Ask the AI</a><br><button class="link" id="join">Connect a machine</button><br><button class="link" data-go="door">Connect a project’s AI</button><div class="mute" id="last"></div></div>
     </div>
     <div id="rs"></div>
@@ -194,7 +202,9 @@ fieldset{border:0;padding:0;margin:14px 0 0}legend{color:var(--mute);padding:0}f
       <canvas id="cv" aria-hidden="true"></canvas><div id="tip" hidden></div>
     </div>
   </section>
+  <section id="v-agents" class="page" hidden></section>
   <section id="v-machines" class="page" hidden></section>
+  <section id="v-hours" class="page" hidden></section>
   <section id="v-activity" class="page" hidden></section>
   <section id="v-storage" class="page" hidden></section>
   <section id="v-review" class="page" hidden></section>
@@ -264,8 +274,8 @@ const TEX=[()=>seq(9,k=>`M0 ${k*5}h62`),()=>seq(16,k=>`M${k*7-40} 42l42-42`),()=
 const tile=m=>`<svg class="tile" viewBox="0 0 62 42" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><path d="${TEX[m.i%8]()}" fill="none" stroke="currentColor" opacity=".3" stroke-width=".8"/><path transform="translate(17 7) scale(.28)" d="${shape(BUILD[m.i%8])}" fill="currentColor"/></svg>`;
 const ring=i=>`<svg viewBox="-20 -20 40 40" fill="none" stroke="currentColor" stroke-width=".55" aria-hidden="true">${seq(14,k=>`<ellipse rx="${17.5-i%3*.8}" ry="${10.5+i%2*1.8}" transform="rotate(${k*180/14})"/>`)}</svg>`;
 
-const ICON={fleet:'M3 21V10h6v11M9 21V3h7v18M16 21v-9h5v9',machines:'M3 5h18v11H3zM8 20h8M12 16v4',activity:'M2 12h5l3-8 4 16 3-8h5',storage:'M4 6c0-4 16-4 16 0v12c0 4-16 4-16 0zM4 6c0 4 16 4 16 0M4 12c0 4 16 4 16 0',review:'M4 12l5 5L20 6',ai:'M4 5h16v11H11l-5 4v-4H4zM8.500 10.500h7',approvals:'M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6zM12 8v5M12 16v.5'};
-const VIEWS={fleet:'Fleet',ai:'Ask AI',approvals:'Approvals',machines:'Machines',activity:'Activity',storage:'Storage',review:'Review'};
+const ICON={agents:'M6 8h12v10H6zM12 8V4M9.500 12v2M14.500 12v2M3 12v3M21 12v3',hours:'M12 3a9 9 0 1 0 .01 0M12 7v5l3.500 2',fleet:'M3 21V10h6v11M9 21V3h7v18M16 21v-9h5v9',machines:'M3 5h18v11H3zM8 20h8M12 16v4',activity:'M2 12h5l3-8 4 16 3-8h5',storage:'M4 6c0-4 16-4 16 0v12c0 4-16 4-16 0zM4 6c0 4 16 4 16 0M4 12c0 4 16 4 16 0',review:'M4 12l5 5L20 6',ai:'M4 5h16v11H11l-5 4v-4H4zM8.500 10.500h7',approvals:'M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6zM12 8v5M12 16v.5'};
+const VIEWS={fleet:'Fleet',ai:'Ask AI',approvals:'Approvals',agents:'Agents',machines:'Machines',hours:'Hours',activity:'Activity',storage:'Storage',review:'Review'};
 
 $('nav').innerHTML=Object.keys(VIEWS).map(k=>`<a href="#${k}" data-v="${k}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="${ICON[k]}"/></svg>${VIEWS[k]}<i class="n" id="n-${k}" hidden></i></a>`).join('');
 
@@ -284,9 +294,17 @@ const tag=m=>{const[k,t]=status(m);return`<span class="tag" style="${tagc(k)}"><
 const st=m=>tag(m)+(m.lost?'<span class="sub">No signal</span>':'');
 // Live figures: short name, long name, value, and how full it is where that means something. Older reporters send fewer of them.
 const vitals=m=>{const f=m.facts||{},r=n=>Math.round(n),d=m.disk[1]-m.disk[0];return[f.cpu!=null&&['CPU','Processor',r(f.cpu)+'%',f.cpu],f.ram&&['RAM','Memory in use',r(100-f.ram[0]/f.ram[1]*100)+'%',100-f.ram[0]/f.ram[1]*100],f.gpu_use!=null&&['GPU','Graphics',r(f.gpu_use)+'%',f.gpu_use],f.temp&&[f.chip==='GPU'?'GPU temp':'Temp',f.chip==='GPU'?'Graphics temperature':f.chip==='Chip'?'Chip temperature':'Processor temperature',f.temp.toFixed(0)+'°C',null],['Free','Free disk space',bytes(d),null]].filter(Boolean)};
-const DOES={working:'Working',waiting:'Waiting for you',error:'Stopped'};
-const agents=()=>S.ms.flatMap(m=>(m.agents||[]).map(a=>({...a,m:m.id,id:m.id+a.id}))).sort((a,b)=>['error','working','waiting'].indexOf(a.state)-['error','working','waiting'].indexOf(b.state)||b.at-a.at);
-const agentRow=a=>[`<b>${esc(a.title||a.folder||a.kind)}</b><span class="sub">${a.kind}${a.folder?', in '+esc(a.folder):''}</span>`,`<span class="mute">on ${esc(a.m)}</span>`,`<span class="${a.state==='error'?'bad':''}">${DOES[a.state]}</span><span class="sub">${a.state==='error'?esc(a.why):`${span(Math.max(0,S.now-a.at))} ago`}</span>`];
+const DOES={working:'Working',waiting:'Finished its turn',asking:'Asking you something',error:'Stopped'};
+const TASK={command:'Running a command',edit:'Editing files',read:'Reading files',web:'Searching the web',helpers:'Directing helper agents',browser:'Using a browser',app:'Using another app',think:'Thinking'};
+const TURN=['error','asking','working','waiting'],calls=a=>a.state==='error'||a.state==='asking';
+const does=a=>a.state==='working'?TASK[a.does]||'Working':a.state==='error'?'Stopped: '+esc(a.why):DOES[a.state];
+const mins=s=>s<60?'less than a minute':s<3600?plural(Math.floor(s/60),'minute'):`${Math.floor(s/3600)}h ${Math.floor(s%3600/60)}m`;
+const agents=()=>S.ms.flatMap(m=>(m.agents||[]).map(a=>({...a,m:m.id,id:m.id+a.id}))).sort((a,b)=>TURN.indexOf(a.state)-TURN.indexOf(b.state)||(a.state==='working'?(a.since||a.at)-(b.since||b.at):b.at-a.at));
+// Each agent is a small building: its windows flicker while it works, turn red when it stops, and go dark when it is done.
+const bldg=a=>{let h=parseInt(a.id.slice(-7),16)||7,w='';for(let i=0;i<12;i++){h=(h*1103515245+12345)&0x7fffffff;w+=`<rect x="${9+i%3*8}" y="${8+Math.floor(i/3)*8}" width="5" height="5"${h>>9&1?` class="l" style="animation-delay:-${(h>>12)%50/10}s"`:''}/>`}return`<svg viewBox="0 0 38 44" width="38" height="44" aria-hidden="true"><path class="wl" d="M5 3h28v41H5z"/>${w}</svg>`};
+const where=a=>[a.folder&&`<span class="proj">${esc(a.folder)}</span>`,esc(a.kind==='Claude'?'Claude Code':a.kind),'on '+esc(a.m)].filter(Boolean).join(' · ');
+const agentCard=a=>[bldg(a),`<b>${esc(a.title||(a.folder?'Untitled session':a.kind+' session'))}</b><span class="sub">${where(a)}</span>`,`<span class="do">${a.state==='working'?'<i class="dot"></i>':''}${does(a)}</span><span class="mute">${a.state==='working'?a.since?`for ${mins(S.now-a.since)}`:'':`${mins(S.now-a.at)} ago`}</span>`];
+const agentRow=a=>[`<b>${esc(a.title||(a.folder?'Untitled session':a.kind+' session'))}</b><span class="sub">${where(a)}</span>`,`<span class="mute">finished ${mins(S.now-a.at)} ago</span>`];
 const doing=j=>j.state==='wait'?esc(j.why||'waiting'):j.held?`paused while somebody uses ${esc(j.m)}${j.p==null?'':`, ${Math.round(j.p*100)}% done`}`:`${j.state==='pub'?'publishing':'running'} on ${esc(j.m)}, ${j.p==null?span(S.now-j.started):Math.round(j.p*100)+'%'}`;
 
 /* ---------- Render ---------- */
@@ -350,7 +368,7 @@ function render(){
 
  const fly=by('pub').reduce((a,j)=>a+Math.max(0,j.size-j.sent),0);
  put($('f-free'),`${bytes(S.free)} free`);put($('f-fly'),`${bytes(fly)} in flight`);put($('f-ver'),`${plural(S.ver,'file')} verified`);put($('f-rev'),`${S.revn} to review ›`);
- const nb=(k,n)=>{$('n-'+k).hidden=!n;put($('n-'+k),n>99?'99+':String(n))};nb('approvals',S.asks.length);
+ const nb=(k,n)=>{$('n-'+k).hidden=!n;put($('n-'+k),n>99?'99+':String(n))};nb('approvals',S.asks.length);nb('agents',agents().filter(calls).length);
  $('ask').hidden=!S.asks.length;put($('ask'),`<span>${S.asks.length===1?'A job needs':`${S.asks.length} jobs need`} your yes</span><span>Open ›</span>`);
  if(view!=='fleet')PAGE[view]();
  if($('dlg').open&&dlg&&dlg()===false)$('dlg').close();
@@ -365,7 +383,7 @@ function rows(host,items,cls,make){
  for(const[k]of host._r)if(!seen.has(k))host._r.delete(k);
  const k=[...seen].join('|');if(host._k!==k){host._k=k;host.replaceChildren(...order)}
 }
-for(const v of['machines','storage','activity','review'])$('v-'+v).innerHTML='<div class="lede"></div><div></div>'+(v==='storage'?'<h2></h2><div class="lede"></div><div></div><h2>Finished files</h2><div class="lede"></div><form id="s-f" class="send"></form><div></div><h2>Old results</h2><div class="lede"></div><h2>Backups</h2><div class="lede"></div>':v==='machines'?'<h2></h2><p class="mute"></p><div></div><h2></h2><p class="mute"></p><div></div>':'');
+for(const v of['machines','hours','storage','activity','review'])$('v-'+v).innerHTML='<div class="lede"></div><div></div>'+(v==='storage'?'<h2></h2><div class="lede"></div><div></div><h2>Finished files</h2><div class="lede"></div><form id="s-f" class="send"></form><div></div><h2>Old results</h2><div class="lede"></div><h2>Backups</h2><div class="lede"></div>':v==='hours'?'<h2>Machines</h2><div></div><h2>Projects</h2><p class="mute"></p><div></div>':v==='machines'?'<h2></h2><p class="mute"></p><div></div>':'');
 $('v-storage').addEventListener('change',e=>{if(!('keep'in e.target.dataset))return;const n=+e.target.value;e.target.value=S.upkeep.keep;n&&(!S.upkeep.keep||n<S.upkeep.keep)?showKeep(n):act('keep',n)});
 $('s-f').onsubmit=async e=>{e.preventDefault();try{await api('/api/do',{do:'folder',id:$('s-m').value,folder:$('s-p').value.trim()});await pull();note($('s-m').value?'Folder saved':'Finished files stay on the server')}catch(x){note(x.message)}};
 $('v-approvals').innerHTML='<div class="lede"></div><div></div><h2>Phone alerts</h2><div></div><h2 hidden>Always allowed</h2><div></div>';
@@ -400,6 +418,7 @@ async function alertsOn(b){
   mine=(await api('/api/device',{...s.toJSON(),name:(/iPhone|iPad|Android/.exec(u)||[/Mac/.test(u)?'Mac':/Windows/.test(u)?'Windows PC':'Linux'])[0]})).id;rulesAt=0;PAGE.approvals();act('test-alert','')}
  catch(e){note(e.message);b.disabled=false}}
 if(isSecureContext&&'serviceWorker'in navigator&&'PushManager'in window)navigator.serviceWorker.getRegistration().then(w=>w?.pushManager.getSubscription()).then(s=>{if(s)mine=s.endpoint.slice(-24)},()=>{});
+$('v-agents').innerHTML='<p class="sum"></p>'+'<div hidden><h2></h2><div class="ags"></div></div>'.repeat(2)+'<div hidden><h2></h2><div></div></div>';
 const part=v=>$('v-'+v).children;
 // Where a finished file went. Its computer may be away for a while, so say what it is waiting for.
 const late=n=>{const m=M(n);return!m?'That computer was removed.':m.lost?`Waiting for ${esc(n)} to come back.`:m.old?`${esc(n)} needs an update first, on the Machines page.`:''};
@@ -410,9 +429,27 @@ const showKeep=async n=>{let o;try{o=await api('/api/old?days='+n)}catch(e){retu
  open(()=>{$('db').hidden=true;put($('dt'),`Delete results after ${DAYS[n]}?`);put($('ds'),`${w?`This deletes ${w} from the server right away, ${bytes(o.size)} in all, and`:'Nothing is that old yet. From now on this'} checks again a few times a day. It can’t be undone. Results still in Review, or not yet saved to your folder, stay. Copies you have saved elsewhere stay too.`);
  put($('da'),`<button class="btn main" data-keepnow="${n}">${w?`Delete ${w}`:'Turn on'}</button><button class="btn" data-close>Cancel</button>`)},1)};
 const sendB=(w,x)=>S.folder&&x?.state!=='wait'&&x?.state!=='done'?`<button class="btn" data-do="send" data-id="${w}">Save to ${esc(S.folder.machine)}</button>`:'';
+// Busy time. A project's time is added up over the machines it ran on, each in its own color.
+let HR=null,hAt=0,hDays=7;const HD={1:'24 hours',7:'7 days',30:'30 days',0:'All time'};
+const hrs=s=>s<60?'under 1m':s<3600?`${Math.floor(s/60)}m`:`${Math.floor(s/3600).toLocaleString()}h ${Math.floor(s%3600/60)}m`;
+const hBar=(on,max)=>`<span class="track">${Object.entries(on).sort((a,b)=>b[1]-a[1]).map(([m,s])=>`<i style="width:${s/max*100}%;${M(m)?cv(M(m)):'--c:var(--mute)'}" title="${esc(m)}: ${hrs(s)}"></i>`).join('')}</span>`;
 const PAGE={
- machines(){const[l,b,h,t,g,h2,t2,d]=part('machines'),as=agents(),tot=S.ms.reduce((a,m)=>a+(S.day[m.id]||0),0);
-  put(h,`AI agents<small>${as.length}</small>`);put(t,as.length?'Claude Code, Codex and Antigravity sessions active in the last two hours.':'No Claude Code, Codex or Antigravity session has been active in the last two hours.');rows(g,as,'rg',agentRow);
+ agents(){const as=agents(),[sum,...g]=part('agents'),need=as.filter(calls),busy=as.filter(a=>a.state==='working'),done=as.filter(a=>a.state==='waiting');
+  const w=[need.length&&`<b class="lamp">${need.length} ${need.length>1?'need':'needs'} you</b>`,busy.length&&`<b>${busy.length} working</b>`,done.length&&`<b>${done.length} finished</b>`].filter(Boolean);
+  put(sum,as.length?w.join('<i>·</i>'):'No AI agents right now. Claude Code, Codex and Antigravity sessions on your machines show up here while they work, and for two hours after.');
+  [[need,'Needs you',agentCard,'ag'],[busy,'Working now',agentCard,'ag'],[done,'Finished, ready for your next message',agentRow,'rg']].forEach(([l,t,f,c],i)=>{g[i].hidden=!l.length;put(g[i].children[0],t);rows(g[i].children[1],l,c,f);if(c==='ag')l.forEach((a,k)=>{g[i].children[1].children[k].dataset.st=a.state})})},
+ hours(){const[l,none,,ms,ph,pt,ps]=part('hours');
+  if(Date.now()-hAt>15000){hAt=Date.now();const d=hDays;api('/api/hours?days='+d).then(r=>{if(d!==hDays)return;HR=r;if(view==='hours')PAGE.hours()},()=>{hAt=0})}
+  put(l,`<span style="flex:1 1 260px">How long each one spent running jobs. Waiting, paused jobs and sending files don’t count.</span><div class="seg" role="group" aria-label="Period">${[1,7,30,0].map(d=>`<button data-hours="${d}" aria-pressed="${d===hDays}">${HD[d]}</button>`).join('')}</div>`);
+  if(!HR)return put(none,'<p class="mute">Adding it up…</p>');
+  const all=HR.now-HR.since,day=x=>new Date(x*1e3).toLocaleDateString([],{day:'numeric',month:'short'}),list=[...S.ms.filter(m=>!HR.machines.some(x=>x.id===m.id)).map(m=>({id:m.id,secs:0})),...HR.machines].sort((a,b)=>b.secs-a.secs),top=Math.max(1,...list.map(m=>m.secs)),most=Math.max(1,...HR.projects.map(p=>p.secs));
+  put(none,HR.guess?`<p class="mute">Time before ${day(HR.guess)} comes from the jobs still on record, so it can be off: deleted jobs and earlier tries are missing, and sending files is included.</p>`:'');
+  rows(ms,list,'rh',m=>[`<b>${esc(m.id)}</b>${M(m.id)?'':'<span class="sub">removed</span>'}`,m.secs?hBar({[m.id]:m.secs},top):'<span class="mute">No jobs</span>',m.secs?`${hrs(m.secs)}<span class="sub">busy ${m.secs/all<.01?'under 1':Math.min(100,Math.round(m.secs/all*100))}% of the time</span>`:'']);
+  put(pt,HR.projects.length?'Two machines working for an hour count as two hours. The colors show which machine did the work.':'No jobs ran in this time.');
+  const out=[];for(const p of HR.projects){out.push({...p,id:'p'+p.id,n:p.id||'Removed projects',s:`${plural(p.jobs,'job')}`});const q=p.parts.length>10?p.parts.slice(0,8):p.parts;for(const x of q)out.push({...x,id:'p'+p.id+'|'+x.id,n:x.id,sm:1});if(q.length<p.parts.length)out.push({id:'p'+p.id+'|',n:`${p.parts.length-q.length} more`,sm:1,secs:p.parts.slice(8).reduce((a,x)=>a+x.secs,0),on:p.parts.slice(8).reduce((a,x)=>{for(const m in x.on)a[m]=(a[m]||0)+x.on[m];return a},{})})}
+  rows(ps,out,'rh',p=>[`${p.sm?esc(p.n):`<b>${esc(p.n)}</b>`}${p.s?`<span class="sub">${p.s}</span>`:''}`,hBar(p.on,most),hrs(p.secs)]);
+  out.forEach((p,i)=>ps.children[i].classList.toggle('sm',!!p.sm))},
+ machines(){const[l,b,h2,t2,d]=part('machines'),tot=S.ms.reduce((a,m)=>a+(S.day[m.id]||0),0);
   put(h2,`Last 24 hours<small>${plural(tot,'job')} finished</small>`);put(t2,tot?'How the work was split.':'Nothing has finished yet.');rows(d,tot?S.ms:[],'rd',m=>{const n=S.day[m.id]||0;return[`<b>${esc(m.id)}</b>`,`<span class="track"><i style="width:${n/tot*100}%"></i></span>`,`${n} <span class="mute">(${Math.round(n/tot*100)}%)</span>`]});
   const o=S.ms.filter(m=>!m.lost&&m.old===1&&!m.want).length,byHand=S.ms.filter(m=>!m.lost&&m.old===2).map(m=>esc(m.id));put(l,`<span style="flex:1 1 220px">${S.ms.length?'Load over the last two minutes':'No machines connected yet.'}${byHand.length?`. ${byHand.join(' and ')} ${byHand.length>1?'have':'has'} a reporter too old to update from here.`:''}</span>${o?`<button class="btn main" data-do="update-all" data-id="">Update ${plural(o,'machine')}</button>`:''}<button class="btn" data-go="join">Connect a machine</button>`);rows(b,S.ms,'rm',m=>[`<b>${esc(m.id)}</b><span class="sub">${tag(m)}</span>`,esc(m.takes.join(', ')),spark(m.hist),`<span class="mute">${used(m)} of ${plural(m.slots,'slot')}, ${Math.round(m.util)}%</span>`,`<button class="btn" data-m="${esc(m.id)}">Manage</button>`,m.lost?'':`<div class="vits">${vitals(m).map(([,n,v,p])=>`<span>${n}<b>${v}</b>${p==null?'':`<span class="track"><i style="width:${p}%"></i></span>`}</span>`).join('')}</div>`])},
  storage(){const[l,b]=part('storage');const n=S.ms.filter(low).length;put(l,n?`${plural(n,'machine')} over 85% full. Leftovers are the folders of failed jobs, kept so you can look into them.`:'Leftovers are the folders of failed jobs, kept so you can look into them.');
@@ -519,7 +556,7 @@ const TOOLN={blender:'Blender',ffmpeg:'FFmpeg',node:'Node.js',git:'Git',docker:'
 const list=(h,r)=>r.length?`<h4>${h}</h4><dl class="facts">${r.map(([a,b])=>`<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>`:'';
 const pace=s=>{const t=s.secs<1?`${Math.round(s.secs*1000)} ms`:s.secs<90?`${+s.secs.toFixed(1)} s`:span(s.secs);return s.per?`${t} a ${s.per}`:t};
 const gib=n=>Math.round(n/2**30);   // memory is sold in these
-const now=m=>m.lost?'':list('Right now',vitals(m).map(([,n,v])=>[n,v]))+list('AI agents here',(m.agents||[]).map(a=>[esc(a.title||a.folder||a.kind),`${DOES[a.state]}${a.why?': '+esc(a.why):''}`]));
+const now=m=>m.lost?'':list('Right now',vitals(m).map(([,n,v])=>[n,v]))+list('AI agents here',(m.agents||[]).map(a=>[esc(a.title||a.folder||a.kind),does(a)]));
 const about=m=>{const f=m.facts||{},has=Object.keys(TOOLN).filter(t=>f.tools?.[t]).map(t=>TOOLN[t]);
  return list('What it has',[f.cores&&['Processor',plural(f.cores,'core')],f.ram&&['Memory',`${gib(f.ram[0])} of ${gib(f.ram[1])} GB free`],f.gpu&&['Graphics',esc(f.gpu.name)+(f.gpu.mem?`, ${gib(f.gpu.mem)} GB`:m.os==='Darwin'?', shares the main memory':'')],['Disk',`${bytes(m.disk[1]-m.disk[0])} free`],has.length&&['Programs',has.join(', ')]].filter(Boolean))};
 const speeds=(rs,name)=>list('How fast it has been',rs.slice(0,12).map(s=>[name(s),`${pace(s)} <span class="mute">over ${plural(s.n,'job')}</span>`]));
@@ -528,7 +565,7 @@ const jobRows=(js,where,more='')=>{const b=$('db');b.hidden=!js.length&&!more;if
 const showQ=id=>open(()=>{const q=Q(id);if(!q)return false;put($('dt'),esc(id));put($('ds'),q.paused?'Paused: running jobs finish, waiting jobs stay put.':S.jobs.some(j=>j.q===id)?'Accepting work.':'No jobs in this queue.');
  jobRows(jobs(j=>j.q===id),0,speeds(S.speeds.filter(s=>s.q===id),s=>`${esc(s.m)}<code title="${esc(s.kind)}">${esc(s.kind)}</code>`));put($('da'),`<button class="btn main" data-do="pause" data-id="${esc(id)}">${q.paused?'Resume queue':'Pause queue'}</button><button class="btn" data-go="add" data-id="${esc(id)}">Add a job</button><button class="btn" data-go="scene" data-id="${esc(id)}">Render a scene</button><button class="btn" data-go="door" data-id="${esc(id)}">${q.door?'Its AI':'Connect its AI'}</button><button class="btn" data-drop="${esc(id)}">Remove project</button>`)});
 const showDrop=id=>{const p=S.ps.find(p=>p.id===id);if(!p)return;const n=jobs(j=>j.q===id&&j.state!=='wait').length;open(()=>{$('db').hidden=true;put($('dt'),`Remove ${esc(id)}?`);
- put($('ds'),n?`${plural(n,'job')} still running. Cancel or wait for ${n===1?'it':'them'} first.`:`${p.due?`${plural(p.due,'result')} not saved to your folder yet. `:''}This permanently deletes ${p.jobs===1?'its 1 job':`its ${plural(p.jobs,'job')}`} and ${bytes(p.size)} of results from the server. Copies you have saved elsewhere stay. It can’t be undone.`);
+ put($('ds'),n?`${plural(n,'job')} still running. Cancel or wait for ${n===1?'it':'them'} first.`:`${p.due?`${plural(p.due,'result')} not saved to your folder yet. `:''}This permanently deletes ${p.jobs===1?'its 1 job':`its ${plural(p.jobs,'job')}`} and ${bytes(p.size)} of results from the server. Copies you have saved elsewhere stay, and the Hours page keeps its time without the name. It can’t be undone.`);
  put($('da'),(n?'':`<button class="btn main" data-do="remove" data-id="${esc(id)}">Remove project</button>`)+`<button class="btn" data-q="${esc(id)}">${n?'See its jobs':'Keep it'}</button>`)},1)};
 const showM=id=>open(()=>{const m=M(id);if(!m)return false;put($('dt'),esc(id));
  put($('ds'),`${m.os==='Darwin'?'macOS':esc(m.os)}, takes ${esc(m.takes.join(', '))}, ${plural(m.slots,'slot')}. ${m.lost?'No signal: start its reporter to bring it back.':m.off?'Taken offline.':m.res?'Reserved: takes no new work until released.':m.want?'Updating once its jobs are done.':m.use?'Somebody is using it, so its jobs pause until it has been left alone for 5 minutes.':m.care?'Taking work, since nobody is using it.':'Taking work.'}${m.trouble?` <span class="bad">${esc(m.trouble)}</span>`:''}`);
@@ -616,6 +653,9 @@ async function addJob(b){
   $('dlg').close();pull();note(d.ask.length?`Job ${d.id} needs your yes`:`Job ${d.id} added to ${project}`);if(d.ask.length)location.hash='approvals'}
  catch(e){if(!$('n-e'))return note('That window was out of date. Open it again.');err('Not added: '+e.message);b.disabled=false;b.textContent='Add job'}}
 const box=(l,t)=>`<label>${l}</label><div class="copy"><pre>${esc(t)}</pre><button class="btn" data-copy="${esc(t)}">Copy</button></div>`;
+// The same step for each kind of computer, the one you are on first. A server nobody else can reach only needs its own kind.
+const kinds=(mac,win,n='')=>{const x=[['Mac or Linux',mac],['Windows (PowerShell)',win]];return(!S.open?[x[+!!S.win]]:/Windows/.test(navigator.userAgent)?x.reverse():x).map(([l,t],i)=>box(n?i?`Or on ${l}`:`${n} on ${l}`:l,t)).join('')};
+const PY=()=>S.open||S.win?'<p class="mute">On Windows, if it doesn’t know <b>py</b>, write <b>python</b> instead.</p>':'';
 const day=t=>new Date(t*1000).toLocaleDateString([],{day:'numeric',month:'short'});
 // A project's own key: made here, shown once, and only good for that project's jobs.
 const showDoor=id=>open(()=>{const has=id&&Q(id)?.door;put($('dt'),id?`${esc(id)}: its AI`:'Connect a project’s AI');
@@ -628,7 +668,7 @@ async function makeKey(b,id){
  b.disabled=true;try{const{key}=await api('/api/door',{project});pull();
  const word=/^[\w.-]+$/.test(project)?project:`"${project}"`,file=`gridopia.py setup ${word} --server ${S.server}`;
  open(()=>{put($('dt'),`Connect ${esc(project)}`);put($('ds'),'Do this once, on the computer where the project’s AI works. The key is only shown now.');$('db').hidden=false;
-  $('db').innerHTML=box('1. Run this on a Mac or Linux',`curl -fsSO ${S.server}/gridopia.py && python3 ${file}`)+box('Or on Windows (PowerShell)',`curl.exe -fsSO ${S.server}/gridopia.py; py ${file}`)+box('2. Paste this when it asks for the key',key)
+  $('db').innerHTML=kinds(`curl -fsSO ${S.server}/gridopia.py && python3 ${file}`,`curl.exe -fsSO ${S.server}/gridopia.py; py ${file}`,'1. Run this')+box('2. Paste this when it asks for the key',key)
    +box('3. Tell the project’s AI, or add this to its instructions',`This project can run heavy work on my other computers through Gridopia. Run "python3 ~/.gridopia/gridopia.py --help" before you use it, and add "--project ${project}" right after "gridopia.py". On Windows, use "py" and "%USERPROFILE%\\.gridopia\\gridopia.py".`)
    +'<p class="mute" style="margin-top:14px">Anyone with this key can send jobs as this project. It can’t open the dashboard, approve jobs or see other projects.</p>';put($('da'),'<button class="btn main" data-close>Done</button>')},1)}
  catch(e){b.disabled=false;note(e.message)}}
@@ -642,8 +682,8 @@ async function sendKey(b,body,done){if(!Object.values(body).at(-1)&&b.dataset.go
  b.disabled=true;try{AI=await api('/api/ai',body);aiAt=0;$('dlg').close();PAGE.ai();note(done)}catch(e){b.disabled=false;put($('k-e'),esc(e.message))}}
 const showJoin=()=>api('/api/code',{}).then(({code,key})=>{const had=new Set(S.ms.filter(m=>!m.lost).map(m=>m.id)),till=S.now+900,w=(p,py)=>`${p} -fsSO ${S.server}/agent.py${py} agent.py --server ${S.server} --join ${code}`;
  open(()=>{const n=S.ms.find(m=>!m.lost&&!had.has(m.id));put($('dt'),n?`${esc(n.id)} is connected`:'Connect a machine');
-  put($('ds'),n?'It takes jobs now, and starts by itself from here on.':!S.open?'This server only answers on its own computer right now. Restart it with --tailscale to add others.':S.now>till?'This code has run out. Close this window and open it again for a new one.':'Run one line on the computer you want to add. It needs Python 3.9 or newer.');
-  $('db').hidden=!!n;put($('db'),box('Mac or Linux',w('curl',' && python3'))+(S.open?box('Windows (PowerShell)',w('curl.exe','; py')):'')+`<p class="mute" style="margin:14px 0">It sets the computer up to take jobs, and to start by itself from then on. The code in it works once, for 15 minutes.</p><details style="margin-bottom:14px"><summary style="cursor:pointer;padding:6px 0">Run it in a window instead</summary>${box('Mac or Linux',`curl -fsSO ${S.server}/agent.py && python3 agent.py --server ${S.server}`)}${S.open?box('Windows (PowerShell)',`curl.exe -fsSO ${S.server}/agent.py; py agent.py --server ${S.server}`):''}${box('Machine key, when it asks',key)}</details><p class="mute">On Windows, if it doesn’t know <b>py</b>, write <b>python</b> instead.</p>`);
+  put($('ds'),n?'It takes jobs now, and starts by itself from here on.':!S.open?'Run this line on the computer the server is on. To add other computers, restart the server with --tailscale at the end.':S.now>till?'This code has run out. Close this window and open it again for a new one.':'Run one line on the computer you want to add. It needs Python 3.9 or newer.');
+  $('db').hidden=!!n;put($('db'),kinds(w('curl',' && python3'),w('curl.exe','; py'))+`<p class="mute" style="margin:14px 0">It sets the computer up to take jobs, and to start by itself from then on. The code in it works once, for 15 minutes.</p><details style="margin-bottom:14px"><summary style="cursor:pointer;padding:6px 0">Run it in a window instead</summary>${kinds(`curl -fsSO ${S.server}/agent.py && python3 agent.py --server ${S.server}`,`curl.exe -fsSO ${S.server}/agent.py; py agent.py --server ${S.server}`)}${box('Machine key, when it asks',key)}</details>${PY()}`);
   put($('da'),n?`<button class="btn main" data-m="${esc(n.id)}">See ${esc(n.id)}</button>`:'')})},e=>note(e.message));
 
 document.addEventListener('click',e=>{
@@ -654,6 +694,7 @@ document.addEventListener('click',e=>{
  if(d.copy)return void(navigator.clipboard?.writeText(d.copy).then(()=>b.textContent='Copied',()=>note('Select the text to copy it'))??note('Select the text to copy it'));
  if(d.keepnow){act('keep',+d.keepnow);return $('dlg').close()}if(d.go==='backup'){b.disabled=true;return api('/api/backup',{}).then(()=>{note('Backed up');pull()},e=>note(e.message)).then(()=>{b.disabled=false})}
  if(d.drop)return showDrop(d.drop);if(d.job)return showJ(+d.job);if(d.q)return showQ(d.q);if(d.m)return showM(d.m);
+ if(d.hours){hDays=+d.hours;HR=null;hAt=0;PAGE.hours();return document.querySelector(`[data-hours="${hDays}"]`).focus({preventScroll:true})}
  if(d.f)filter=d.f;else if(d.s)sort=d.s;else if(b.id==='dx')return $('dlg').close();
  else if(b.id==='theme'){root.dataset.theme=dark()?'light':'dark';try{localStorage.theme=root.dataset.theme}catch{}}else return;
  render();const back=d.f?`[data-f=${d.f}]`:d.s?`[data-s=${d.s}]`:null;if(back)document.querySelector(back).focus({preventScroll:true});
@@ -661,7 +702,7 @@ document.addEventListener('click',e=>{
 $('dlg').addEventListener('click',e=>{if(e.target===$('dlg')&&dlg)$('dlg').close()});
 $('dlg').addEventListener('close',()=>{if(!$('dlg').open)dlg=null});
 function route(){const h=location.hash.slice(1);view=VIEWS[h]?h:'fleet';for(const k in VIEWS)$('v-'+k).hidden=k!==view;$('title').textContent=VIEWS[view];
- for(const a of $('nav').children)a.dataset.v===view?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current');render()}
+ for(const a of $('nav').children)a.dataset.v===view?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current');const n=$('nav'),c=n.querySelector('[aria-current]');n.scrollLeft=c.offsetLeft-n.offsetLeft-(n.clientWidth-c.offsetWidth)/2;render()}
 
 try{if(localStorage.theme)root.dataset.theme=localStorage.theme}catch{}
 route();addEventListener('hashchange',route);

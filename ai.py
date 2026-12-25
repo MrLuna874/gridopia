@@ -515,11 +515,20 @@ class Team:
                 if not isinstance(e, Trouble):
                     print(f'AI {what} {i}: {type(e).__name__}: {e}', file=sys.stderr, flush=True)
                 why = str(e) if isinstance(e, Trouble) else 'The AI ran into a problem with this. Try saying it another way.'
-                with self.f.lock:
-                    if what == 'plan':
-                        self.f.run("update requests set state='failed',reply=?,finished=? where id=?", why, time.time(), i)
-                    else:
-                        self.gave_up(i, f'The AI could not look at this: {why}')
+                try:
+                    self.stuck(what, i, why)
+                except Exception as e:   # such as a job that was removed meanwhile
+                    print(f'AI {what} {i}: {type(e).__name__}: {e}', file=sys.stderr, flush=True)
+
+    def stuck(self, what, i, why):
+        """Say that something the AI was asked to do did not work out."""
+        with self.f.lock:
+            if what == 'plan':
+                self.f.run("update requests set state='failed',reply=?,finished=? where id=?", why, time.time(), i)
+            elif what == 'trial':
+                self.set('trials', {**self.get('trials'), i: {'ok': 'no', 'at': time.time(), 'text': 'Something went wrong. Try it again.'}})
+            else:
+                self.gave_up(i, f'The AI could not look at this: {why}')
 
     def request(self, text, files, tz):
         i = self.f.run("insert into requests(at,text,files,tz,state) values(?,?,?,?,'thinking')", time.time(), text, json.dumps(files), tz).lastrowid

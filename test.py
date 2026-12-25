@@ -4,7 +4,7 @@
   python3 test.py              every check
   python3 test.py jobs lock   only these groups
 """
-import collections, hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request, zipfile
+import collections, hashlib, io, json, os, re, shutil, sqlite3, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request, zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -110,6 +110,7 @@ def jobs(r):
     want = r'blender -b -o "%GRIDOPIA_OUT%\f_####" -f 1'
     r.ok('Blender on Windows saves into the job folder', all(for_windows(f'blender -b -o {o} -f 1') == want for o in ('out/f_####', r'out\f_####', '"out/f_####"', './out/f_####')))
     r.ok('other Windows commands are left alone', all(for_windows(c) == c for c in ('copy a.txt out/a.txt', 'blender -b -o D:/keep/f_#### -f 1', 'sort -o out/x')))
+    r.ok('threads reading at once get their own rows', in_turn())
     r.ok('secrets are private', oct((r.dir / 'data/secrets.json').stat().st_mode)[-3:] == '600')
     r.ok('nothing without the password', r.req('GET', '/api/state', tok='x')[0] == 401)
     r.ok('machine key cannot add jobs', r.req('POST', '/api/jobs', {'project': 't', 'cmd': 'id', 'need': 'any'}, tok=r.key)[0] == 401)
@@ -185,6 +186,26 @@ def lost(r):
     r.agent('gamma')
     r.ok('and finishes it when it returns', r.is_(i, 'done') and r.job(i)['tries'] == 2)
     r.ok('and the warning goes away', r.req('GET', '/api/state')[1]['bad'] == [])
+
+
+def in_turn():
+    """Several threads reading at once must each get their own row back."""
+    with tempfile.TemporaryDirectory() as t:
+        f, bad, end = Gridopia(Path(t)), [], time.time() + 2
+        for i in range(50):
+            f.run('insert into settings(k,v) values(?,?)', f'turn{i}', str(i))
+
+        def go(i):
+            while time.time() < end and not bad:
+                i = (i + 7) % 50
+                try:
+                    if f.one('select v from settings where k=?', f'turn{i}') != {'v': str(i)}:
+                        bad.append(i)
+                except Exception as e:
+                    bad.append(e)
+        with ThreadPoolExecutor(6) as pool:
+            list(pool.map(go, range(6)))
+        return not bad
 
 
 def uploads(r):
@@ -273,7 +294,6 @@ def placing(r):
 
     def spend(i, secs):
         """Make a running job look as if it started this long ago."""
-        import sqlite3
         d = sqlite3.connect(r.dir / 'data/gridopia.db', timeout=10)
         d.execute('update jobs set started=started-? where id=?', (secs, i))
         d.commit()
@@ -902,6 +922,9 @@ def watching(r):
     session(x + 'b.jsonl', [meta(), event('task_started'), event('task_complete')], 20)
     session(x + 'c.jsonl', [meta(source={'subagent': 'review'}), event('task_started')], 20)
     session('.gemini/antigravity/conversations/z.db', [{}], 40)
+    session('.gemini/antigravity/conversations/z.db-wal', [{}], 30)
+    session('.gemini/antigravity/conversations/z.db-shm', [{}], 1)
+    session(c + 'usage.jsonl', [{**ask, 'isMeta': True}, {**ask, 'message': {'role': 'user', 'content': '<command-name>/usage</command-name>'}}], 3)
     (home / c / 'junk.jsonl').write_bytes(b'\xff\x00 not json\n[1,2]\n')
     seen = agent.agents(home)
     got = sorted((a['kind'], a['state'], a['title'], a['folder']) for a in seen if a['at'] != (home / c / 'junk.jsonl').stat().st_mtime)
@@ -909,6 +932,33 @@ def watching(r):
          ('Claude', 'working', '', ''), ('Codex', 'working', '', 'owl'), ('Codex', 'waiting', '', 'owl'), ('Antigravity', 'working', '', '')]))
     r.ok('nothing that was said leaves the machine', 'SECRET' not in json.dumps(seen))
     (home / c / 'junk.jsonl').unlink()
+
+    # What each one is doing, and since when
+    other, at = r.dir / 'second', lambda ago: time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime(now - ago))
+    use = lambda name, ago=5: me('tool_use', timestamp=at(ago), message={'role': 'assistant', 'stop_reason': 'tool_use', 'content': [{'type': 'tool_use', 'name': name, 'input': {'x': 'SECRET'}}]})
+    result = lambda ago=3: {'type': 'user', 'timestamp': at(ago), 'message': {'role': 'user', 'content': [{'type': 'tool_result', 'content': 'SECRET'}]}}
+    first, home = {**ask, 'timestamp': at(600)}, other
+    session(c + 'bash.jsonl', [first, use('Bash')])
+    session(c + 'think.jsonl', [first, use('Bash'), result()])
+    session(c + 'asks.jsonl', [first, use('AskUserQuestion')])
+    session(c + 'done.jsonl', [first, me('end_turn', timestamp=at(400)), {**ask, 'message': {'role': 'user', 'content': '<command-name>/usage</command-name>'}}])
+    session(c + 'blender.jsonl', [first, use('mcp__Blender__render')])
+    session(x + 'd.jsonl', [meta(), {**event('task_started'), 'timestamp': at(300)}, {'type': 'response_item', 'payload': {'type': 'function_call', 'name': 'apply_patch', 'arguments': 'SECRET'}}])
+    for i in 'abcd':
+        session(f'.gemini/antigravity/conversations/{i}.db', [{}], 10)
+    db = sqlite3.connect(home / '.gemini/antigravity/conversation_summaries.db')
+    db.execute('create table conversation_summaries(conversation_id,title,preview,parent_conversation_id,status,agent_name,workspace_uris,last_user_input_time)')
+    db.execute('create table conversation_parents(conversation_id,parent_id)')
+    db.executemany('insert into conversation_summaries values(?,?,?,?,?,?,?,?)', [('a', 'Post it', 'SECRET', '', 'RUN_STATUS_IDLE', '', '["file:///Users/x/my%20site"]', at(900)), ('b', '', '', 'a', 'RUN_STATUS_RUNNING', 'browser', '', at(20)), ('d', 'Plan', '', '', 'RUN_STATUS_IDLE', '', '', at(50))])
+    db.execute("insert into conversation_parents values('c','a')")
+    db.commit()
+    db.close()
+    seen = agent.agents(home)
+    got = sorted((a['kind'], a['state'], a['does'], a['title'], a['folder'], a['since'] and round((now - a['since']) / 10) * 10) for a in seen)
+    r.ok('it says what each agent is doing and since when', got == sorted([('Claude', 'working', 'command', '', 'fox', 600), ('Claude', 'working', 'think', '', '', 600), ('Claude', 'asking', '', '', 'fox', 600), ('Claude', 'waiting', '', '', 'fox', 600), ('Claude', 'working', 'app', '', 'fox', 600),
+         ('Codex', 'working', 'edit', '', 'owl', 300), ('Antigravity', 'working', 'browser', 'Post it', 'my site', 900), ('Antigravity', 'waiting', '', 'Plan', '', 50)]), got)
+    r.ok('a finished one counts from its last words', [round((now - a['at']) / 10) * 10 for a in seen if a['state'] == 'waiting' and a['kind'] == 'Claude'] == [400] and 'SECRET' not in json.dumps(seen))
+    home = r.dir / 'person'
 
     r.env = {'HOME': str(home)}
     r.agent('watch')
@@ -938,9 +988,9 @@ def watching(r):
     del sent[:]
     poll((1 << 40) - (1 << 30)), poll((1 << 40) - (1 << 30))
     r.ok('one alert when a disk is nearly full', [s[0] for s in sent] == ['m is almost full'])
-    poll(agents=[{'kind': 'Evil'}, 7, {**a, 'id': '<b>'}, {**a, 'title': 'x' * 900 + '\n'}], facts={'cpu': 'x', 'gpu_use': 900, 'temp': 9999, 'chip': '<b>'})
+    poll(agents=[{'kind': 'Evil'}, 7, {**a, 'id': '<b>'}, {**a, 'title': 'x' * 900 + '\n', 'does': '<b>', 'since': 'x'}], facts={'cpu': 'x', 'gpu_use': 900, 'temp': 9999, 'chip': '<b>'})
     f = d.state()['ms'][0]
-    r.ok('odd reports are cleaned up', len(f['agents']) == 1 and len(f['agents'][0]['title']) == 80 and (f['facts']['cpu'], f['facts']['gpu_use'], f['facts']['temp'], f['facts']['chip']) == (None, 100, None, 'CPU'))
+    r.ok('odd reports are cleaned up', len(f['agents']) == 1 and (f['agents'][0]['does'], f['agents'][0]['since']) == ('', 0) and len(f['agents'][0]['title']) == 80 and (f['facts']['cpu'], f['facts']['gpu_use'], f['facts']['temp'], f['facts']['chip']) == (None, 100, None, 'CPU'))
 
 
 # A stand-in for Blender. The "scene" is a few settings, which say what goes wrong and where.
@@ -1497,6 +1547,75 @@ def keeping(r):
     r.ok('a damaged queue never replaces a good backup', not a and not b and u.have[0].read_bytes() == good and 'damaged' in u.trouble and len(said) == 1 and not list((d.data / 'tmp').iterdir()), (u.trouble, said))
 
 
+def busy(r):
+    """How long each project and machine worked."""
+    r.agent('m', '--takes', 'cpu', '--slots', '2')
+    r.ready('m')
+    got = lambda days=1: r.req('GET', f'/api/hours?days={days}')[1]
+    a, b = r.add('sleep 3', project='one'), r.add('sleep 3', project='two')
+    r.is_(a, 'done')
+    r.is_(b, 'done')
+    h = got()
+    one = {p['id']: p for p in h['projects']}
+    r.ok('time is measured for real jobs', 2.5 < one['one']['secs'] < 6 and 2.5 < one['two']['secs'] < 6 and one['one']['jobs'] == 1, h)
+    r.ok('two jobs at once keep a machine busy once', 2.5 < h['machines'][0]['secs'] < one['one']['secs'] + one['two']['secs'] - 1, h)
+    was = h['machines'][0]['secs']
+    r.do('remove', 'two')
+    h = got()
+    r.ok('removing a project keeps the time, not the name', {p['id'] for p in h['projects']} == {'one', ''} and h['machines'][0]['secs'] == was, h)
+    r.ok('only its owner can see it', r.req('GET', '/api/hours', tok=r.key)[0] in (401, 403) and r.req('GET', '/api/hours?days=-1')[0] == 400)
+
+    d = Gridopia(r.dir / 'other')
+    report = lambda n, *js, **k: d.poll({'name': n, 'uid': n, 'takes': ['CPU'], 'slots': 4, 'disk': [0, 1 << 40], 'jobs': list(js), **k})
+    rows = lambda i: d.all('select * from worked where job=? order by id', i)
+    add = lambda **k: d.add({'project': 'p', 'cmd': 'x', 'need': 'any', **k})['id']
+    says = lambda i, **k: {'id': i, 'try': d.job(i)['tries'], 'p': None, **k}
+    report('a')
+    i = add(label='part1')
+    r.ok('starting opens a stretch', len(rows(i)) == 1 and rows(i)[0]['machine'] == 'a' and rows(i)[0]['ended'] is None and abs(rows(i)[0]['began'] - time.time()) < 2)
+    report('a', says(i, held=1))
+    r.ok('a pause closes it', rows(i)[0]['ended'] is not None)
+    report('a', says(i))
+    r.ok('and going on opens another', len(rows(i)) == 2 and rows(i)[1]['ended'] is None)
+    d.finish({'name': 'a', 'job': i, 'try': 1, 'state': 'pub', 'size': 0})
+    r.ok('sending files does not count', rows(i)[1]['ended'] is not None and d.job(i)['state'] == 'pub')
+    i = add()
+    d.run('update worked set began=began-1000,seen=seen-400 where job=?', i)
+    d.give_back('a', 'stopped responding')
+    x = rows(i)[0]
+    r.ok('a lost machine counts up to its last report', x['ended'] == x['seen'] and len(rows(i)) <= 2, rows(i))
+    d.run("delete from jobs")
+    r.ok('deleting a job closes and keeps its time', rows(i) and not d.all('select 1 from worked where ended is null'))
+    quiet = d.run("insert into jobs(project,cmd,need,slots,files,state,created) values('p','x','any',0,'[]','wait',1)").lastrowid
+    d.dispatch()
+    r.ok('jobs that only wait for others do not count', d.job(quiet)['state'] == 'run' and not rows(quiet))
+    d.poll({'name': 'b', 'uid': 'a', 'takes': ['CPU'], 'slots': 4, 'disk': [0, 1 << 40], 'jobs': []})
+    r.ok('a new name keeps the time', {w['machine'] for w in d.all('select machine from worked')} == {'b'})
+
+    now = time.time()
+    d.run('delete from worked')
+    for p, l, m, start, end in (('p', 'x', 'a', 100, 90), ('p', 'x', 'a', 95, 80), ('p', 'y', 'b', 100, 90), ('q', '', 'a', 85, 70), ('q', '', 'a', 90000, 86390), ('q', '', 'b', 5, None)):
+        d.run('insert into worked(job,project,label,machine,began,seen,ended) values(1,?,?,?,?,?,?)', p, l, m, now - start, now - (end or 0), end and now - end)
+    h = d.hours.tally(1)
+    near = lambda x, y: abs(x - y) < 1.5
+    ms, ps = {m['id']: m['secs'] for m in h['machines']}, {p['id']: p for p in h['projects']}
+    r.ok('overlaps count once on each machine', near(ms['a'], 40) and near(ms['b'], 15), ms)
+    r.ok('a project adds up its machines', near(ps['p']['secs'], 30) and near(ps['p']['on']['b'], 10) and near(ps['q']['secs'], 30), ps)
+    r.ok('and its parts', [(x['id'], round(x['secs'])) for x in ps['p']['parts']] == [('x', 20), ('y', 10)] and ps['q']['parts'] == [], ps)
+    r.ok('all time goes back to the first job', near(d.hours.tally(0)['now'] - d.hours.tally(0)['since'], 90000) and near(next(m['secs'] for m in d.hours.tally(0)['machines'] if m['id'] == 'a'), 3640))
+
+    # A server from before this page: earlier jobs count, once.
+    d.run('drop table worked')
+    for state, m, start, end, slots in (('done', 'a', 100, 160, 1), ('failed', 'a', 200, 230, 1), ('done', 'a', 100, 900, 0), ('cancelled', None, 100, 900, 1), ('wait', None, None, None, 1)):
+        d.run("insert into jobs(project,cmd,need,slots,files,state,created,machine,started,finished) values('old','x','any',?,'[]',?,1,?,?,?)", slots, state, m, start, end)
+    d.db.close()
+    for _ in range(2):
+        d = Gridopia(r.dir / 'other')
+        h = d.hours.tally(0)
+        r.ok('earlier jobs are counted once, and it says so', [(p['id'], p['secs']) for p in h['projects']] == [('old', 90)] and h['guess'] > now, h)
+        d.db.close()
+
+
 def group(n, f):
     with tempfile.TemporaryDirectory() as tmp:
         r = Rig(8430 + n, tmp)
@@ -1511,7 +1630,7 @@ def group(n, f):
 
 if __name__ == '__main__':
     with ThreadPoolExecutor() as pool:   # separate servers, so the groups can run side by side
-        want = [(n, f) for n, f in enumerate((jobs, restarts, lost, uploads, labels, removal, placing, safety, lock, phone, team, door, paid, local, watching, renders, pieces, resting, joining, saving, keeping)) if f.__name__ in sys.argv[1:] or not sys.argv[1:]]
+        want = [(n, f) for n, f in enumerate((jobs, restarts, lost, uploads, labels, removal, placing, safety, lock, phone, team, door, paid, local, watching, renders, pieces, resting, joining, saving, keeping, busy)) if f.__name__ in sys.argv[1:] or not sys.argv[1:]]
         done = list(pool.map(group, *zip(*want)))
     print('\n'.join(l for r in done for l in r.out))
     bad = sum(r.bad for r in done)

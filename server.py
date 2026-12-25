@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
-import ai, alerts, rules, scenes, upkeep
+import ai, alerts, hours, rules, scenes, upkeep
 
 HERE = Path(__file__).resolve().parent
 OFFLINE = 15      # seconds without a report before a machine shows as offline
@@ -111,20 +111,25 @@ class Gridopia:
         self.team = ai.Team(self)
         self.scenes = scenes.Scenes(self)
         self.upkeep = upkeep.Upkeep(self)
+        self.hours = hours.Hours(self)
         self.db.execute('create index if not exists jobs_scene on jobs(scene)')
         # Machines get a fresh grace period when the server restarts, so running jobs carry on.
         self.db.execute("update machines set seen=? where id in(select machine from jobs where state in('run','pub'))", (time.time(),))
 
     # ---- small helpers
+    # These take the lock themselves. Two threads that use the database at the same moment can read each other's rows.
     def all(self, q, *a):
-        return [dict(r) for r in self.db.execute(q, a)]
+        with self.lock:
+            return [dict(r) for r in self.db.execute(q, a)]
 
     def one(self, q, *a):
-        r = self.db.execute(q, a).fetchone()
-        return dict(r) if r else None
+        with self.lock:
+            r = self.db.execute(q, a).fetchone()
+            return dict(r) if r else None
 
     def run(self, q, *a):
-        return self.db.execute(q, a)
+        with self.lock:
+            return self.db.execute(q, a)
 
     def say(self, t):
         self.run('insert into log(at,t) values(?,?)', time.time(), t)
@@ -537,6 +542,8 @@ class Gridopia:
                 self.run("update jobs set held=?,froze=1 where id=? and machine=? and tries=? and held=0 and state='run'", now, r['id'], name, r['try'])
             else:
                 self.run('update jobs set held=0 where id=? and machine=? and held>0', r['id'], name)
+            if self.one("select 1 from jobs where id=? and machine=? and tries=? and state='run'", r['id'], name, r['try']):
+                self.hours.alive(r['id'], name, now)
         self.dispatch()
         mine = {j['id']: j for j in self.all("select * from jobs where machine=? and state in('run','pub')", name)}
         clear = bool(old and old['clear'])
@@ -559,7 +566,7 @@ class Gridopia:
                 self.told[a['id']] = time.time()
                 what = a['title'] or a['folder'] or a['kind']
                 self.say(f"AI agent stopped on {name}: {what}, {a['why']}")
-                self.alert('An AI agent stopped', f"{what} on {name}: {a['why']}.", 'machines', f"agent {a['id']}")
+                self.alert('An AI agent stopped', f"{what} on {name}: {a['why']}.", 'agents', f"agent {a['id']}")
         self.agents[name] = now
         if before and before[1] - before[0] >= LITTLE > disk[1] - disk[0]:
             self.say(f'{name} is almost out of disk space')
@@ -735,6 +742,7 @@ class Gridopia:
             self.run('delete from doors where project=?', i)   # or its AI would bring it straight back
             self.run('delete from uploads where project=?', i)
             self.run('delete from saves where project=?', i)
+            self.hours.forget(i)
             self.run('commit')
             for j in js:
                 shutil.rmtree(self.data / 'store' / str(j['id']), ignore_errors=True)
@@ -941,11 +949,14 @@ def part(x):
 STOPPED = {'rate_limit': 'it hit its usage limit', 'server_error': 'the AI service had a problem', 'authentication_failed': 'it needs you to sign in', 'billing_error': 'there is a problem with its billing'}
 
 
+DOING = ('command', 'edit', 'read', 'web', 'helpers', 'browser', 'app', 'think')
+
+
 def clean_agents(l):
     out, text = [], lambda x, n: re.sub(r'[\x00-\x1f\x7f]+', ' ', str(x or ''))[:n].strip()
     for a in l[:40] if isinstance(l, list) else []:
-        if isinstance(a, dict) and a.get('kind') in ('Claude', 'Codex', 'Antigravity') and a.get('state') in ('working', 'waiting', 'error') and isinstance(a.get('at'), (int, float)) and re.fullmatch(r'[0-9a-f]{12}', str(a.get('id'))):
-            out.append({'id': a['id'], 'kind': a['kind'], 'state': a['state'], 'at': a['at'], 'title': text(a.get('title'), 80), 'folder': text(a.get('folder'), 60), 'why': STOPPED.get(a.get('why'), 'it ran into an error') if a['state'] == 'error' else ''})
+        if isinstance(a, dict) and a.get('kind') in ('Claude', 'Codex', 'Antigravity') and a.get('state') in ('working', 'waiting', 'asking', 'error') and isinstance(a.get('at'), (int, float)) and re.fullmatch(r'[0-9a-f]{12}', str(a.get('id'))):
+            out.append({'id': a['id'], 'kind': a['kind'], 'state': a['state'], 'at': a['at'], 'title': text(a.get('title'), 80), 'folder': text(a.get('folder'), 60), 'does': a['does'] if a.get('does') in DOING else '', 'since': a['since'] if isinstance(a.get('since'), (int, float)) else 0, 'why': STOPPED.get(a.get('why'), 'it ran into an error') if a['state'] == 'error' else ''})
     return out
 
 
@@ -1170,7 +1181,7 @@ class Handler(BaseHTTPRequestHandler):
         if route == 'GET /api/state':
             with F.lock:
                 s = F.state()
-            return self.reply({**s, 'open': self.server.others, 'server': self.server.label, 'https': self.server.https})
+            return self.reply({**s, 'open': self.server.others, 'win': os.name == 'nt', 'server': self.server.label, 'https': self.server.https})
         if route == 'POST /api/code':
             self.body()
             with F.lock:
@@ -1223,6 +1234,12 @@ class Handler(BaseHTTPRequestHandler):
             with F.lock:
                 need(F.one("select count(*) n from requests where state='thinking'")['n'] < 5, 'It is still working on your last requests', 429)
                 return self.reply({'id': F.team.request(text.strip(), [{'name': f['name'], 'sha': f['sha']} for f in files], tz)})
+        if route == 'GET /api/hours':
+            days = int(q.get('days', 7))
+            need(0 <= days <= 3660, 'Bad request')
+            with F.lock:
+                r = F.hours.tally(days)
+            return self.reply(r)
         if route == 'GET /api/old':
             with F.lock:
                 r = F.upkeep.preview(int(q.get('days', 0)))

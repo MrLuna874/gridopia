@@ -8,9 +8,10 @@
 It reports load and disk space, runs the jobs the server hands it, and sends back whatever each job
 writes to its out/ folder. Works on macOS, Linux and Windows. Needs Python 3.9+ and nothing else.
 """
-import argparse, collections, getpass, glob, hashlib, json, os, platform, re, shutil, signal, socket, subprocess, sys, threading, time, urllib.error, urllib.request, uuid
+import argparse, collections, getpass, glob, hashlib, json, os, platform, re, shutil, signal, socket, sqlite3, subprocess, sys, threading, time, urllib.error, urllib.request, uuid
+from datetime import datetime
 from pathlib import Path
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, unquote, urlencode
 
 WIN, MAC = os.name == 'nt', sys.platform == 'darwin'
 QUIET = {'creationflags': 0x08000000} if WIN else {}   # no console window flashes on Windows
@@ -317,60 +318,154 @@ def ending(p, size, most):
             yield j
 
 
+DOES = (('command', r'^(Bash|PowerShell|KillShell|BashOutput|TaskOutput)$|terminal|shell|exec'), ('edit', r'^(Edit|Write|MultiEdit|NotebookEdit)$|apply_patch|edit_file|write_file'),
+        ('read', r'^(Read|Grep|Glob|LSP|ToolSearch|Skill)$|read_file|list_dir|search_files'), ('web', r'^(WebSearch|WebFetch)$|web_search|web_fetch'),
+        ('helpers', r'^(Agent|Task|Workflow)$|delegate_task|spawn'), ('browser', r'browser|preview|chrome|computer'), ('app', r'^mcp__'))
+ASKS = ('AskUserQuestion', 'ExitPlanMode')   # tools that wait for the owner's answer
+
+
+def doing(tool):
+    """The kind of thing a tool does. Only this word leaves the machine, not what the tool was asked."""
+    return next((k for k, x in DOES if re.search(x, str(tool), re.I)), 'think')
+
+
+def stamp(t):
+    try:
+        return datetime.fromisoformat(str(t).replace('Z', '+00:00')).timestamp()
+    except ValueError:
+        return 0
+
+
+def leaf(folder):
+    return re.split(r'[\\/]', str(folder or '').rstrip('\\/'))[-1]
+
+
+def blank(**k):
+    """does: what a working agent is busy with. since: when it was given its task. at: when it last said something."""
+    return {'state': '', 'title': '', 'folder': '', 'why': '', 'does': '', 'since': 0, 'at': 0, **k}
+
+
 def look_claude(p, size, most):
-    r = {'state': '', 'title': '', 'folder': '', 'why': ''}
+    r, idle = blank(), False
     for j in ending(p, size, most):
         if j.get('type') == 'custom-title' and not r['title']:
             r['title'] = str(j.get('customTitle') or '')
-        if j.get('type') in ('user', 'assistant') and not j.get('isSidechain') and not r['state']:
+        if j.get('type') in ('user', 'assistant') and not j.get('isSidechain'):
             m = j.get('message') if isinstance(j.get('message'), dict) else {}
             c = m.get('content')
-            said = c if isinstance(c, str) else ''.join(str(b.get('text') or '') for b in c if isinstance(b, dict)) if isinstance(c, list) else ''
-            r['folder'] = re.split(r'[\\/]', str(j.get('cwd') or '').rstrip('\\/'))[-1]
-            if j.get('isApiErrorMessage'):
-                r.update(state='error', why=str(j.get('error') or ''))
-            else:
-                r['state'] = 'waiting' if m.get('stop_reason') in ('end_turn', 'stop_sequence', 'refusal') or said.startswith('[Request interrupted') else 'working'
-        if r['state'] and r['title']:
+            parts = [b for b in c if isinstance(b, dict)] if isinstance(c, list) else []
+            said = c if isinstance(c, str) else ''.join(str(b.get('text') or '') for b in parts)
+            answer = any(b.get('type') == 'tool_result' for b in parts)
+            if j['type'] == 'user' and not answer and (j.get('isMeta') or said.startswith(('<local-command', '<command-name>'))):
+                idle = True   # a command such as /usage, which no agent works on
+                continue
+            if not r['state']:
+                tool = next((b.get('name') for b in reversed(parts) if b.get('type') == 'tool_use'), '')
+                r['folder'], r['at'] = leaf(j.get('cwd')), stamp(j.get('timestamp'))
+                if j.get('isApiErrorMessage'):
+                    r.update(state='error', why=str(j.get('error') or ''))
+                elif tool in ASKS:
+                    r['state'] = 'asking'
+                elif m.get('stop_reason') in ('end_turn', 'stop_sequence', 'refusal') or said.startswith('[Request interrupted'):
+                    r['state'] = 'waiting'
+                else:
+                    r.update(state='working', does=doing(tool))
+            if j['type'] == 'user' and not answer and not r['since']:
+                r['since'] = stamp(j.get('timestamp'))
+        if r['state'] and r['title'] and r['since']:
             break
-    return r
+    return r if r['state'] or not idle else None
 
 
 def look_codex(p, size, most):
-    r = {'state': '', 'title': '', 'folder': '', 'why': ''}
+    r = blank()
     with open(p, 'rb') as f:
         d = json.loads(f.readline(5_000_000)).get('payload') or {}
     if isinstance(d.get('source'), dict):   # a helper another session started
         return None
-    r['folder'] = re.split(r'[\\/]', str(d.get('cwd') or '').rstrip('\\/'))[-1]
+    r['folder'], does = leaf(d.get('cwd')), ''
     for j in ending(p, size, most):
-        t = j['payload'].get('type') if j.get('type') == 'event_msg' and isinstance(j.get('payload'), dict) else ''
+        x = j.get('payload') if isinstance(j.get('payload'), dict) else {}
+        t = x.get('type') if j.get('type') == 'event_msg' else ''
+        if j.get('type') == 'response_item' and not does:
+            does = 'command' if x.get('type') == 'local_shell_call' else 'web' if x.get('type') == 'web_search_call' else doing(x.get('name')) if x.get('type') in ('function_call', 'custom_tool_call') else 'think'
         if t in ('task_complete', 'turn_complete', 'turn_aborted', 'task_started', 'turn_started', 'error'):
             r['state'] = {'error': 'error', 'task_started': 'working', 'turn_started': 'working'}.get(t, 'waiting')
+            r.update({'since': stamp(j.get('timestamp')), 'does': does or 'think'} if r['state'] == 'working' else {'at': stamp(j.get('timestamp'))})
             break
     return r
 
 
+def antigravity(home, now):
+    """Antigravity's conversations. It keeps a list of them, which also says which ones are helpers of another."""
+    base, touched, rows, above, out = home / '.gemini/antigravity', {}, {}, {}, {}
+    for p in base.glob('conversations/*'):   # each one is a few files
+        i = p.name.split('.')[0]
+        try:
+            s = p.stat()
+        except OSError:
+            continue
+        if s.st_size and not p.name.endswith('-shm'):   # that one changes when anything looks at the conversation
+            touched[i] = max(touched.get(i, 0), s.st_mtime)
+    touched = {i: t for i, t in touched.items() if now - t < AWAY}
+    if not touched:
+        return []
+    try:
+        db = sqlite3.connect((base / 'conversation_summaries.db').resolve().as_uri() + '?mode=ro', uri=True, timeout=1)
+        try:
+            rows = {x[0]: x for x in db.execute('select conversation_id,title,parent_conversation_id,status,agent_name,workspace_uris,last_user_input_time from conversation_summaries')}
+            above = {i: x[2] for i, x in rows.items() if x[2]}
+            above.update(db.execute('select conversation_id,parent_id from conversation_parents'))
+        finally:
+            db.close()
+    except sqlite3.Error:   # an older or newer version, which leaves only the files to go by
+        pass
+    for i, t in touched.items():
+        x, top, hops = rows.get(i), i, 0
+        while above.get(top) and hops < 9:
+            top, hops = above[top], hops + 1
+        busy = now - t < 120 if not x else str(x[3]).endswith('RUNNING') and now - t < STALE
+        y, r = rows.get(top), out.setdefault(top, blank(id=top, at=0))
+        if y:
+            place = re.findall(r'file://([^"]+)', str(y[5]))
+            r.update(title=str(y[1] or ''), folder=leaf(unquote(place[0])) if place else '', since=stamp(y[6]))
+        r['at'] = max(r['at'], t)
+        if busy:
+            r['state'] = 'working'
+            r['does'] = 'browser' if x and hops and 'browser' in str(x[4]) else r['does']
+    return [{**r, 'state': r['state'] or 'waiting'} for i, r in out.items() if r['state'] or i in rows]
+
+
 def agents(home=None):
     home, now, out = home or Path.home(), time.time(), []
-    for kind, look, where in (('Claude', look_claude, '.claude/projects/*/*.jsonl'), ('Codex', look_codex, '.codex/sessions/*/*/*/*.jsonl'), ('Antigravity', None, '.gemini/antigravity/conversations/*')):
+    for kind, look, where in (('Claude', look_claude, '.claude/projects/*/*.jsonl'), ('Codex', look_codex, '.codex/sessions/*/*/*/*.jsonl')):
         for p in home.glob(where):
             try:
                 s = p.stat()
                 if now - s.st_mtime > AWAY:
                     known.pop(p, None)
                     continue
-                if known.get(p, ((), 0))[0] != (s.st_mtime, s.st_size):
-                    r = look(p, s.st_size, 400_000) if look else {'state': 'working', 'title': '', 'folder': '', 'why': ''}
-                    if r and not r['state']:
+                was = known.get(p, ((), None))
+                if was[0] != (s.st_mtime, s.st_size):
+                    r = look(p, s.st_size, 400_000)
+                    if r and r['state'] == 'working' and not r['since'] and was[1] and was[1]['state'] == 'working':
+                        r['since'] = was[1]['since']   # it was told long ago, before the part just read
+                    elif r and (not r['state'] or r['state'] == 'working' and not r['since']):
                         r = look(p, s.st_size, 12_000_000)
-                        r['state'] = r['state'] or 'working'
+                        if r and not r['state']:
+                            r['state'] = 'working'
                     known[p] = ((s.st_mtime, s.st_size), r)
                 r = known[p][1]
             except (OSError, ValueError, KeyError, AttributeError, TypeError):
                 continue
-            if r and not (r['state'] == 'working' and now - s.st_mtime > (STALE if look else 120)):   # silent this long: it was closed
-                out.append({**r, 'id': hashlib.sha256(str(p).encode()).hexdigest()[:12], 'kind': kind, 'at': s.st_mtime, 'title': r['title'][:80], 'folder': r['folder'][:60]})
+            if r and not (r['state'] == 'working' and now - s.st_mtime > STALE) and now - (r['at'] or now) < AWAY:   # silent this long: it was closed
+                out.append({**r, 'id': str(p), 'kind': kind, 'at': s.st_mtime if r['state'] == 'working' else r['at'] or s.st_mtime})
+    try:
+        out += [{**r, 'kind': 'Antigravity'} for r in antigravity(home, now)]
+    except (OSError, ValueError, TypeError):
+        pass
+    for a in out:
+        a.update(id=hashlib.sha256(a['id'].encode()).hexdigest()[:12], title=a['title'][:80], folder=a['folder'][:60])
     return sorted(out, key=lambda a: -a['at'])[:40]
 
 
