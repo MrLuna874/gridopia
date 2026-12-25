@@ -8,7 +8,7 @@
 It reports load and disk space, runs the jobs the server hands it, and sends back whatever each job
 writes to its out/ folder. Works on macOS, Linux and Windows. Needs Python 3.9+ and nothing else.
 """
-import argparse, collections, getpass, glob, hashlib, json, os, platform, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.request, uuid
+import argparse, collections, getpass, glob, hashlib, json, os, platform, re, shutil, signal, socket, subprocess, sys, threading, time, urllib.error, urllib.request, uuid
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -524,6 +524,115 @@ def no_links(path, flags):
     return os.open(path, flags | (0x20000000 if MAC else getattr(os, 'O_NOFOLLOW', 0)))   # on macOS, no links anywhere in the path
 
 
+# ---- saving finished files here
+def free_name(place, top, files):
+    """A name nothing has yet, so nothing is ever replaced. Also says whether the same files are there already."""
+    def print_of(p):
+        h = hashlib.sha256()
+        with open(p, 'rb') as f:
+            while c := f.read(1 << 20):
+                h.update(c)
+        return h.hexdigest()
+
+    def same(p):
+        if len(files) == 1:
+            return p.is_file() and p.stat().st_size == files[0]['size'] and print_of(p) == files[0]['sha']
+        there = [x for x in p.rglob('*') if x.is_file()] if p.is_dir() else []
+        return len(there) == len(files) and all((p / f['path']).is_file() and (p / f['path']).stat().st_size == f['size'] and print_of(p / f['path']) == f['sha'] for f in files)
+    stem, dot = (Path(top).stem, Path(top).suffix) if len(files) == 1 else (top, '')
+    for k in range(1, 10000):
+        p = place / (f'{stem}{dot}' if k == 1 else f'{stem} ({k}){dot}')
+        if not os.path.lexists(p):
+            return p, False
+        if same(p):
+            return p, True
+    raise OSError('too many files with that name')
+
+
+def save(cfg, saving, s):
+    """Put finished files in the folder the dashboard names. With no files, only see whether the folder works."""
+    tmp, out = None, {'name': cfg['name'], 'what': s['what'], 'at': s['at']}
+
+    def keep_trying(fn):
+        wait, hurt = 1, 0
+        while True:
+            try:
+                if fn() is not False:
+                    return
+                hurt += 1
+                if hurt == 5:
+                    raise OSError('the file keeps arriving damaged')
+            except urllib.error.HTTPError as e:
+                if e.code < 500:
+                    raise
+            except (urllib.error.URLError, ConnectionError, socket.timeout):
+                pass
+            time.sleep(wait)
+            wait = min(30, wait * 2)
+
+    def fetch(n, f):
+        dest, h = tmp / f['path'], hashlib.sha256()
+        if tmp.resolve() not in dest.resolve().parents:
+            raise OSError('that file name is not allowed')
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with call(cfg, 'GET', '/api/machine/save?' + urlencode({'what': s['what'], 'name': cfg['name'], 'at': repr(s['at']), 'n': n}), timeout=60) as r, open(dest, 'wb') as o:
+            while c := r.read(1 << 20):
+                o.write(c)
+                h.update(c)
+        return h.hexdigest() == f['sha']
+    try:
+        folder = Path(s['folder']).expanduser()
+        if not folder.is_absolute():
+            raise OSError('that is not a whole folder name on this kind of computer')
+        folder.mkdir(parents=True, exist_ok=True)
+        folder = folder.resolve()
+        if s['files']:
+            place = folder / s['project']
+            place.mkdir(exist_ok=True)
+            for old in place.glob(f".gridopia-{s['what']}-*"):   # cut off last time
+                shutil.rmtree(old, ignore_errors=True)
+            target, there = free_name(place, s['top'], s['files'])
+            if not there:
+                size, free = sum(f['size'] for f in s['files']), shutil.disk_usage(place).free
+                if free - size < 2 << 30:
+                    raise OSError(f'not enough space: it needs {size / 1e9:.1f} GB and only {free / 1e9:.1f} GB is free')
+                tmp = place / f".gridopia-{s['what']}-{uuid.uuid4().hex[:8]}"
+                tmp.mkdir()
+                for n, f in enumerate(s['files']):
+                    keep_trying(lambda: fetch(n, f))
+                target, there = free_name(place, s['top'], s['files'])   # something may have turned up meanwhile
+                for k in range(10 if not there else 0):
+                    try:
+                        os.rename(tmp / s['files'][0]['path'] if len(s['files']) == 1 else tmp, target)
+                        break
+                    except PermissionError:   # on Windows a virus scanner may still be reading it
+                        if k == 9:
+                            raise
+                        time.sleep(.5)
+            out.update(ok=True, place=str(target))
+        else:
+            tmp = folder / f'.gridopia-try-{uuid.uuid4().hex[:8]}'
+            tmp.mkdir()
+            (tmp / 'x').write_text('x')
+            out.update(ok=True, place=str(folder))
+    except urllib.error.HTTPError as e:
+        out['why'] = problem(e)
+    except PermissionError:
+        out['why'] = 'this computer does not let Gridopia write there.' + (' On a Mac, a folder of its own such as ~/Gridopia works best, since Desktop, Documents, Downloads and other drives need your permission first' if MAC else '')
+    except (OSError, ValueError, RuntimeError) as e:
+        out['why'] = getattr(e, 'strerror', None) or str(e)
+    finally:
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
+    try:
+        keep_trying(lambda: post(cfg, '/api/machine/saved', out))
+    except OSError:
+        pass   # called off meanwhile
+    if s['files']:
+        print(f"saved {out['place']}" if out.get('ok') else f"could not save {s['top']}: {out.get('why')}", flush=True)
+    saving.discard(s['what'])
+
+
 # ---- one job
 class Progress:
     """Reads how far along a job is from what it prints: Blender frames and samples, 'PROGRESS 0.4', or '40%'."""
@@ -992,7 +1101,7 @@ def main():
     work = home / 'work'
     work.mkdir(exist_ok=True)
     cfg['lock'] = lock_works(home)
-    load, jobs, thinking, scratch, ok, t = Load(cfg['takes'], cfg.get('agents', True)), {}, set(), 0, None, 0
+    load, jobs, thinking, saving, scratch, ok, t = Load(cfg['takes'], cfg.get('agents', True)), {}, set(), set(), 0, None, 0
     threading.Thread(target=load.loop, daemon=True).start()
 
     try:   # programs an earlier reporter paused and then could not wake, because it was cut off
@@ -1036,7 +1145,7 @@ def main():
             else:
                 (home / 'paused.json').unlink(missing_ok=True)
             try:
-                r = post(cfg, '/api/machine/poll', about(jobs=[j.report() for j in jobs.values()], thinking=list(thinking), trouble=trouble))
+                r = post(cfg, '/api/machine/poll', about(jobs=[j.report() for j in jobs.values()], thinking=list(thinking), saving=list(saving), trouble=trouble))
                 care, trouble = r.get('care') or 0, ''
                 if ok is not True:
                     print(f"Connected to {cfg['server']}", flush=True)
@@ -1055,7 +1164,11 @@ def main():
                     if s['id'] not in jobs:
                         jobs[s['id']] = Job(cfg, work, s)
                         jobs[s['id']].start()
-                if r.get('update') and not jobs and not thinking:
+                for s in r.get('save') or []:
+                    if s['what'] not in saving:
+                        saving.add(s['what'])
+                        threading.Thread(target=save, args=(cfg, saving, s), daemon=True).start()
+                if r.get('update') and not jobs and not thinking and not saving:
                     try:
                         update(cfg, r['update'])
                     except (OSError, subprocess.SubprocessError) as e:
@@ -1074,7 +1187,7 @@ def main():
                 if ok is not False:
                     print(f'Lost the server ({why}). Still trying; running jobs carry on.', flush=True)
                 ok = False
-            new = me.stat().st_mtime if a.background and not jobs and not thinking and me.exists() else version
+            new = me.stat().st_mtime if a.background and not jobs and not thinking and not saving and me.exists() else version
             if new != version and time.time() - new > 5:   # a newer copy was put here: let it take over
                 load.quit()
                 restart(lock, a.background)

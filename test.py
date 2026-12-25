@@ -4,7 +4,7 @@
   python3 test.py              every check
   python3 test.py jobs lock   only these groups
 """
-import collections, hashlib, io, json, os, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request, zipfile
+import collections, hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request, zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -103,7 +103,7 @@ class Rig:
         for p in self.procs:
             p.wait(20)
         for f in self.dir.glob('*.log'):
-            self.ok(f'no crash in {f.name}', 'Traceback' not in f.read_text())
+            self.ok(f'no crash in {f.name}', not any(x in f.read_text() for x in ('Traceback', 'failed: Bad request')), f.read_text()[-900:])
 
 
 def jobs(r):
@@ -1280,6 +1280,98 @@ def joining(r):
     r.ok('guessing ends every open code', r.raises(server.Bad, lambda: d.join({'code': c, 'name': 'x', 'uid': 'x'}), 'does not work'))
 
 
+def saving(r):
+    """Sending finished files to a folder on one of the machines."""
+    mine = r.dir / 'my files'
+    state = lambda: r.req('GET', '/api/state')[1]
+    saves = lambda: {x['what']: x for x in state()['saves']}
+    ended = lambda w: r.until(lambda: saves().get(w, {}).get('state') in ('done', 'failed'), 15) and saves()[w]
+    to = lambda folder, at='home': r.req('POST', '/api/do', {'do': 'folder', 'id': at, 'folder': str(folder)})[0]
+    r.agent('home')
+    r.agent('away')
+    r.ready('home', 'away')
+    r.ok('files stay on the server unless you ask', r.is_(r.add('echo 1 > out/a.txt'), 'done') and not saves() and state()['folder'] is None)
+    r.ok('a folder has to be whole', to('files') == 400 and to('') == 400 and to('~/x', 'nobody') == 404)
+    r.ok('a folder is tried at once', to(mine) == 200 and r.until(lambda: state()['folder']['state'] == 'done', 10) and mine.is_dir() and not list(mine.iterdir()), state()['folder'])
+    i = r.add('echo 1 > out/a.txt', pin='away')
+    r.is_(i, 'done')
+    x = ended(f'j{i}')
+    r.ok('one file is saved under its project', x['state'] == 'done' and (mine / 't/a.txt').read_text() == '1\n' and x['place'].endswith('t/a.txt') and x['machine'] == 'home', x)
+    k = r.add('echo 2 > out/a.txt')
+    r.is_(k, 'done')
+    ended(f'j{k}')
+    r.ok('nothing there is ever replaced', (mine / 't/a.txt').read_text() == '1\n' and (mine / 't/a (2).txt').read_text() == '2\n')
+    r.do('send', f'j{i}')
+    time.sleep(.5)
+    ended(f'j{i}')
+    r.ok('sending the same file again makes no copy', len(list((mine / 't').iterdir())) == 2)
+    k = r.add('mkdir out/sub; echo x > out/x; echo y > out/sub/y')
+    r.is_(k, 'done')
+    ended(f'j{k}')
+    r.ok('several files get a folder', (mine / f't/job {k}/sub/y').read_text() == 'y\n' and len(list((mine / 't').iterdir())) == 3)
+    k = r.add('true')
+    r.is_(k, 'done')
+    r.ok('a job without files sends nothing', f'j{k}' not in saves())
+
+    shut = r.dir / 'shut'
+    shut.mkdir(mode=0o500)
+    to(shut / 'in')
+    r.ok('a folder that does not work is noticed', r.until(lambda: state()['folder']['state'] == 'failed', 10) and 'does not let' in state()['folder']['why'], state()['folder'])
+    k = r.add('echo 3 > out/b.txt')
+    r.is_(k, 'done')
+    x = ended(f'j{k}')
+    r.ok('and the file too, without losing it', x['state'] == 'failed' and r.job(k)['state'] == 'done')
+    to(mine)
+    r.do('send', f'j{k}')
+    r.ok('it can be tried again', r.until(lambda: saves()[f'j{k}']['state'] == 'done', 10) and (mine / 't/b.txt').exists())
+
+    r.do('off', 'home')
+    r.procs[1].terminate()
+    r.procs[1].wait()
+    k = r.add('echo 4 > out/c.txt')
+    r.is_(k, 'done')
+    time.sleep(1)
+    r.ok('it waits for a computer that is away', saves()[f'j{k}']['state'] == 'wait' and {p['id']: p['due'] for p in state()['ps']}['t'] == 1)
+    (mine / 't' / f'.gridopia-j{k}-dead').mkdir()
+    r.agent('home')
+    r.ok('and saves it when that is back', r.until(lambda: saves()[f'j{k}']['state'] == 'done', 15) and (mine / 't/c.txt').exists() and not list((mine / 't').glob('.gridopia*')))
+    r.ok('turning it off keeps files on the server', to('', '') == 200 and r.is_(r.add('echo 5 > out/d.txt'), 'done') and state()['folder'] is None and not (mine / 't/d.txt').exists())
+
+    page = Path(server.__file__).with_name('dashboard.html').read_text()
+    first = page.split('let S={', 1)[1].split('},loaded', 1)[0]
+    r.ok('the page can draw before its first update', not [k for k, v in state().items() if isinstance(v, (list, dict)) and not re.search(rf'\b{k}:', first)], [k for k in state() if not re.search(rf'\b{k}:', first)])
+    d = Gridopia(r.dir / 'other')
+    poll = lambda m, **k: d.poll({'name': m, 'uid': m, 'takes': ['CPU'], 'slots': 1, 'disk': [0, 1 << 40], **k})
+    poll('a')
+    poll('b')
+    d.set_folder('a', '~/x')
+    d.queue_save('j99', 'p', 'f', [{'job': 1, 'path': 'f', 'size': 1, 'sha': 'x'}], 'a', '~/x')
+    r.ok('an older reporter is not sent any', poll('a')['save'] == [] and len(poll('a', saving=[])['save']) == 1 and poll('b', saving=[])['save'] == [] and poll('a', saving=['folder'])['save'] == [])
+    at = d.one("select at from saves where what='j99'")['at']
+    d.set_folder('b', '~/y')
+    r.ok('a new folder takes over what is still on its way', d.about_save('j99')['machine'] == 'b' and r.raises(server.Bad, lambda: d.saved({'name': 'a', 'what': 'j99', 'at': at, 'ok': True}), 'moved on'))
+    for how in ({'door': 1},):
+        n = d.add({'project': 'p', 'cmd': 'x', 'need': 'any', 'pin': 'a', **how})['id']
+        d.run("update jobs set state='run',machine='a',tries=1,started=1,door=? where id=?", how.get('door', 0), n)
+        d.run("insert into outputs values(?,'f',1,'x')", n)
+        d.finish({'name': 'a', 'job': n, 'try': 1, 'state': 'done'})
+        r.ok(f'a job collected by its sender is left alone: {next(iter(how))}', not d.about_save(f'j{n}'))
+        d.run("update jobs set state='cancelled' where state in('wait','run')")
+    q = d.run("insert into renders(project,label,name,sha,lo,hi,video,state,info,created) values('p','','my shot.blend','x',1,2,1,'draw','{}',?)", time.time()).lastrowid
+    for part, path in (('piece', 'frame_0001.png'), ('piece', 'frame_0002.png'), ('join', 'my-shot.mp4')):
+        n = d.run("insert into jobs(project,cmd,need,slots,files,state,created,scene,part,lo,units) values('p','x','any',1,'[]','done',1,?,?,1,1)", q, part).lastrowid
+        d.run('insert into outputs values(?,?,1,?)', n, path, path)
+    get = lambda: (lambda s: (s['top'], len(json.loads(s['files']))))(d.one('select * from saves where what=?', f'r{q}'))
+    d.scenes.stop(d.scenes.get(q), 'done', '')
+    d.offer(f'r{q}')
+    one = get()
+    d.run("delete from outputs where path like '%.mp4'")
+    d.offer(f'r{q}')
+    r.ok('a render sends its video, or its frames if it has none', one[1] == 1 and one[0].endswith('.mp4') and get()[1] == 2 and get()[0].endswith(' frames'), (one, get()))
+    d.act({'do': 'remove', 'id': 'p'})
+    r.ok('removing a project ends its deliveries', not d.about_save(f'r{q}'))
+
+
 def group(n, f):
     with tempfile.TemporaryDirectory() as tmp:
         r = Rig(8430 + n, tmp)
@@ -1294,7 +1386,7 @@ def group(n, f):
 
 if __name__ == '__main__':
     with ThreadPoolExecutor() as pool:   # separate servers, so the groups can run side by side
-        want = [(n, f) for n, f in enumerate((jobs, restarts, lost, uploads, labels, removal, placing, safety, lock, phone, team, door, paid, local, watching, renders, pieces, resting, joining)) if f.__name__ in sys.argv[1:] or not sys.argv[1:]]
+        want = [(n, f) for n, f in enumerate((jobs, restarts, lost, uploads, labels, removal, placing, safety, lock, phone, team, door, paid, local, watching, renders, pieces, resting, joining, saving)) if f.__name__ in sys.argv[1:] or not sys.argv[1:]]
         done = list(pool.map(group, *zip(*want)))
     print('\n'.join(l for r in done for l in r.out))
     bad = sum(r.bad for r in done)

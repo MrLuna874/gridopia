@@ -5,6 +5,7 @@ Turn the computers you already own into one small render farm and job runner. On
 ![The Gridopia dashboard, with three machines sharing work from three projects](dashboard.jpg)
 
 - **One click renders a Blender scene.** Drop in a `.blend` file. Your machines split the frames, redo any that fail, and join them into a video.
+- **Your files come to you.** Finished videos and files can be saved to a folder on one of your computers.
 - **It stays out of your way.** Set a computer to work only while nobody is using it. Its jobs freeze when you come back, and go on when you leave.
 - **Jobs go to the right machine.** Gridopia times each kind of job on each machine and picks the one that should finish soonest. It skips machines without the graphics card or program a job needs.
 - **Watch everything live.** See each machine's load, memory, temperature and disk space, and which Claude Code, Codex and Antigravity sessions are working or stuck.
@@ -86,6 +87,20 @@ Good to know:
 - Frames are 8-bit PNG. The video has no sound.
 - Scripts inside the scene are not run.
 - Each machine keeps a copy of the scene for up to two days, so it isn't sent again for every piece.
+
+## Save finished files to a folder
+
+Finished files stay on the server until you download them. To also have them saved on one of your computers, open **Storage**, go to **Finished files**, pick the computer and the folder, and click **Save**. The folder is tried right away, so you know at once if it doesn't work.
+
+- Each project gets its own folder. A render sends its video, or its frames if there is no video. A job sends the files it made, in a folder of their own if there are several.
+- **Nothing is ever replaced.** If the name is taken, the new file becomes `name (2)`.
+- If that computer is off or asleep, the files wait on the server and are saved when it comes back.
+- If a file can't be saved, for example because the disk is nearly full, it stays on the server. You get an alert, and **Try again** is under Storage.
+- On a Mac, use a folder of its own such as `~/Gridopia`. macOS blocks Desktop, Documents, Downloads and other drives unless you give permission.
+- The server keeps its own copy until you remove the project.
+- To send something that finished earlier, open it and click **Save to**.
+
+Jobs sent by a project's AI are left out, because it collects its own.
 
 ## Jobs
 

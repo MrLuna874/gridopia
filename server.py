@@ -47,6 +47,7 @@ create table if not exists doors(project text primary key, hash text, made real,
 create table if not exists uploads(project text, sha text, primary key(project, sha));
 create table if not exists renders(id integer primary key autoincrement, project text, label text, name text, sha text, lo int, hi int, video int, skip text default '[]',
   state text, why text default '', info text default '{}', created real, began real, finished real, reviewed int default 0);
+create table if not exists saves(what text primary key, project text, top text, files text, machine text, folder text, state text, why text default '', place text default '', at real, finished real);
 create table if not exists checked(id text primary key, at real);
 create index if not exists jobs_state on jobs(state, reviewed);
 '''
@@ -183,6 +184,72 @@ class Gridopia:
         del self.codes[code]
         self.say(f'{name} joined with a one-time code')
         return {'key': self.key}
+
+    # ---- sending finished files to a folder
+    def folder(self):
+        """Where finished files go: a machine, by the id its reporter keeps, and a folder on it. None if they stay here."""
+        r = self.one("select v from settings where k='folder'")
+        return json.loads(r['v']) if r else None
+
+    def set_folder(self, name, path):
+        self.run("delete from settings where k='folder'")
+        self.run("delete from saves where what='folder'")
+        if not name:
+            self.run("delete from saves where state='wait'")
+            return self.say('Finished files stay on the server')
+        m, path = self.machine(name), str(path or '').strip()
+        need(0 < len(path) <= 300 and not re.search(r'[\x00-\x1f]', path) and re.match(r'~[/\\]|/|[A-Za-z]:[/\\]', path), 'Write the whole folder, such as ~/Gridopia or D:\\Renders')
+        self.run("insert into settings values('folder',?)", json.dumps({'machine': m['uid'], 'folder': path}))
+        self.run("update saves set machine=?,folder=?,at=? where state='wait'", m['uid'], path, time.time())   # those still on their way go to the new folder
+        self.queue_save('folder', '', '', [], m['uid'], path)   # tries the folder now, rather than when a render ends
+        self.say(f'Finished files go to {path} on {name}')
+
+    def queue_save(self, what, project, top, files, uid, folder):
+        self.run("insert or replace into saves(what,project,top,files,machine,folder,state,at) values(?,?,?,?,?,?,'wait',?)", what, project, top, json.dumps(files), uid, folder, time.time())
+
+    def send(self, what):
+        """Send a finished job (j12) or render (r3) to the chosen folder: one file by itself, or several in a folder of their own."""
+        to, i = self.folder(), int(what[1:])
+        need(to, 'Choose a folder under Storage first')
+        if what[0] == 'r':
+            r = self.scenes.get(i)
+            need(r and r['state'] == 'done', 'That render has not finished')
+            files = self.all("select o.* from outputs o join jobs j on j.id=o.job where j.scene=? and j.part='join' and j.state='done' and o.path like '%.mp4' order by j.id desc limit 1", i) or self.scenes.frames(r)
+            project, many = r['project'], re.sub(r'[^A-Za-z0-9_-]+', '-', r['name']).strip('-') + ' frames'
+        else:
+            j = self.job(i)
+            need(j['state'] == 'done', 'That job has not finished')
+            files, project, many = self.all('select * from outputs where job=? order by path', i), j['project'], f"{j['label']} job {i}".strip()
+        need(files, 'It has no files to send')
+        files = [{k: o[k] for k in ('job', 'path', 'size', 'sha')} for o in files]
+        one = files[0]['path'].split('/')[-1]
+        self.queue_save(what, project, many if len(files) > 1 else many.replace(' frames', '') + one[one.rfind('.'):] if what[0] == 'r' else one, files, to['machine'], to['folder'])
+
+    def offer(self, what):
+        """Something finished by itself: send it on if you asked for that."""
+        try:
+            if self.folder():
+                self.send(what)
+        except Bad:
+            pass   # it made no files
+
+    def saved(self, b):
+        """A machine says how a delivery went."""
+        m = self.machine(b['name'])
+        s = self.one("select * from saves where what=? and machine=? and at=? and state='wait'", b['what'], m['uid'], b['at'])
+        need(s, 'That delivery moved on', 409)
+        ok, why = b.get('ok') is True, str(b.get('why') or '')[:300]
+        self.run('update saves set state=?,why=?,place=?,finished=? where what=?', 'done' if ok else 'failed', why, str(b.get('place') or '')[:500], time.time(), s['what'])
+        if s['what'] != 'folder':
+            self.say(f"{s['project']}: {s['top']} " + (f"saved on {m['id']}" if ok else f"could not be saved on {m['id']}: {why}"))
+            if not ok and time.time() - self.told.get('save', 0) > 1800:
+                self.told['save'] = time.time()
+                self.alert('A finished file could not be saved', f"{s['top']} on {m['id']}: {why}", 'storage', 'save')
+
+    def about_save(self, what):
+        s = self.one('select what,project,top,machine,folder,state,why,place,at,finished from saves where what=?', what)
+        m = s and self.one('select id from machines where uid=?', s['machine'])
+        return s and {**s, 'machine': m['id'] if m else 'a removed machine'}
 
     # ---- alerts
     def device_gone(self, endpoint):
@@ -462,7 +529,10 @@ class Gridopia:
         if clear:
             self.run('update machines set clear=0 where id=?', name)
         want = self.one('select want from machines where id=?', name)['want']
-        return {'clear': clear, 'care': old['care'] if old else 0, 'update': self.version() if want and not mine else '', 'think': self.team.hand(name, b.get('thinking') or []),
+        now_saving, saves = b.get('saving'), []
+        if isinstance(now_saving, list) and not now_saving:   # one at a time
+            saves = self.all("select what,project,top,files,folder,at from saves where machine=? and state='wait' order by at limit 1", uid)
+        return {'clear': clear, 'save': [{**s, 'project': s['project'].strip(' .') or 'project', 'files': [{'path': f['path'], 'size': f['size'], 'sha': f['sha']} for f in json.loads(s['files'])]} for s in saves], 'care': old['care'] if old else 0, 'update': self.version() if want and not mine else '', 'think': self.team.hand(name, b.get('thinking') or []),
                 'stop': [i for i, t in have.items() if i not in mine or mine[i]['tries'] != t],
                 'start': [{'id': j['id'], 'try': j['tries'], 'project': j['project'], 'cmd': (for_windows(j['cmd']) if b.get('os') == 'Windows' else j['cmd']) + (' cpu' if j['part'] == 'piece' and takes == ['CPU'] else ''), 'files': json.loads(j['files']), 'light': not j['slots'], 'lock': j['lock'] if (b.get('facts') or {}).get('lock') else ''}
                           for j in mine.values() if j['id'] not in have]}
@@ -515,6 +585,8 @@ class Gridopia:
             o = self.one('select count(*) n, coalesce(sum(size),0) s from outputs where job=?', j['id'])
             self.run("update jobs set state='done',p=1,code=0,finished=?,size=?,frames=? where id=?", now, o['s'], o['n'], j['id'])
             self.say(f"{what} published, {plural(o['n'], 'file')} verified")
+            if not j['door']:   # those are collected by whoever sent them
+                self.offer(f"j{j['id']}")
             self.count(j, 'done')
         else:
             why = str(b.get('why') or 'failed')[:300]
@@ -648,6 +720,7 @@ class Gridopia:
             self.run('delete from speeds where project=?', i)
             self.run('delete from doors where project=?', i)   # or its AI would bring it straight back
             self.run('delete from uploads where project=?', i)
+            self.run('delete from saves where project=?', i)
             self.run('commit')
             for j in js:
                 shutil.rmtree(self.data / 'store' / str(j['id']), ignore_errors=True)
@@ -683,10 +756,21 @@ class Gridopia:
             m = self.machine(i)
             need(time.time() - m['seen'] > OFFLINE, 'Stop the reporter on that machine first')
             self.give_back(i, 'was removed')
+            if (self.folder() or {}).get('machine') == m['uid']:
+                self.set_folder('', '')
             self.run('delete from machines where id=?', i)
             self.run('delete from speeds where machine=?', i)
             self.agents.pop(i, None)
             self.dropped.pop(i, None)
+        elif do == 'folder':
+            self.set_folder(i, b.get('folder'))
+        elif do == 'send':
+            need(re.fullmatch(r'[jr]\d{1,12}', str(i)) or i == 'folder' and self.folder(), 'Bad request')
+            if i == 'folder':
+                to = self.folder()
+                self.queue_save('folder', '', '', [], to['machine'], to['folder'])
+            else:
+                self.send(i)
         elif do == 'clear':
             self.machine(i)
             self.run('update machines set clear=1 where id=?', i)
@@ -772,6 +856,11 @@ class Gridopia:
         size = {r['p']: r['s'] for r in self.all('select project p, sum(o.size) s from outputs o join jobs on jobs.id=o.job group by project')}
         ps = [{'id': p['id'], 'jobs': p['n'], 'size': size.get(p['id'], 0), 'used': p['used']}
               for p in self.all('select id,used,(select count(*) from jobs where project=projects.id) n from projects order by used')]
+        due = collections.Counter(r['project'] for r in self.all("select project from saves where state='wait' and what!='folder'"))
+        for p in ps:
+            p['due'] = due[p['id']]
+        to = self.folder()
+        saves = [self.about_save(r['what']) for r in self.all("select what from saves where what!='folder' order by state='done',at desc limit 8")]
         asks = self.all("select id,project q,label,cmd,ask,created,source from jobs where state='ask' order by id")
         speeds = self.all('select project q,kind,machine m,n,secs,per from speeds order by project,kind,secs limit 300')
         for m in ms:
@@ -779,7 +868,7 @@ class Gridopia:
         day = {r['machine']: r['n'] for r in self.all("select machine,count(*) n from jobs where state='done' and finished>? and machine is not null group by machine", now - 86400)}
         bad = [f"{n} dropped out while it was working" for n in self.dropped] + [f"{a['title'] or a['folder'] or a['kind']} stopped on {m['id']}: {a['why']}" for m in ms for a in m['agents'] if a['state'] == 'error']
         bad += [f"{m['id']} is almost out of disk space" for m in ms if not m['lost'] and m['disk'][1] - m['disk'][0] < LITTLE]
-        return {'now': now, 'day': day, 'bad': bad, 'ms': ms, 'qs': qs, 'ps': ps, 'speeds': speeds, 'asks': asks, 'renders': renders, 'jobs': jobs, 'rev': rev, 'revn': n, 'log': self.all('select at,t from log order by id desc limit 120'),
+        return {'now': now, 'folder': {**to, **(self.about_save('folder') or {})} if to else None, 'saves': saves, 'day': day, 'bad': bad, 'ms': ms, 'qs': qs, 'ps': ps, 'speeds': speeds, 'asks': asks, 'renders': renders, 'jobs': jobs, 'rev': rev, 'revn': n, 'log': self.all('select at,t from log order by id desc limit 120'),
                 'free': shutil.disk_usage(self.data).free, 'ver': self.one('select count(*) n from outputs')['n'], 'last': self.last_start}
 
 
@@ -995,6 +1084,20 @@ class Handler(BaseHTTPRequestHandler):
                 with F.lock:
                     r = F.finish(b)
                 return self.reply(r)
+            if route == 'POST /api/machine/saved':
+                b = self.body()
+                with F.lock:
+                    F.saved(b)
+                return self.reply({})
+            if route == 'GET /api/machine/save':
+                with F.lock:
+                    s = F.one("select s.files from saves s join machines m on m.uid=s.machine where s.what=? and m.id=? and s.at=? and s.state='wait'", q.get('what'), q.get('name'), float(q['at']))
+                    need(s, 'That delivery moved on', 409)
+                    n, files = int(q['n']), json.loads(s['files'])
+                need(0 <= n < len(files), 'Bad request')
+                p = F.data / 'store' / str(files[n]['job']) / files[n]['path']
+                need(p.exists(), 'The file was removed from the server', 404)
+                return self.send_file(p, 'application/octet-stream')
             if route == 'GET /api/machine/input':
                 need(SHA.fullmatch(q.get('sha', '')), 'Bad request')
                 p = F.data / 'inputs' / q['sha']
@@ -1057,6 +1160,8 @@ class Handler(BaseHTTPRequestHandler):
                 j = F.job(int(q['id']))
                 j['outputs'] = F.all('select path,size from outputs where job=? order by path limit 500', j['id'])
             j['files'] = json.loads(j['files'])
+            with F.lock:
+                j['saved'] = F.about_save(f"j{j['id']}")
             return self.reply(j)
         if route == 'POST /api/render':
             b = self.body()
@@ -1067,7 +1172,7 @@ class Handler(BaseHTTPRequestHandler):
                 r = F.scenes.get(int(q['id']))
                 need(r, 'No such render', 404)
                 if route == 'GET /api/render':
-                    return self.reply(F.scenes.show(r))
+                    return self.reply({**F.scenes.show(r), 'saved': F.about_save(f"r{r['id']}")})
                 frames = F.scenes.frames(r)
             need(frames, 'No frames yet', 404)
             self.send_response(200)   # its size isn't known up front, so closing the connection marks the end

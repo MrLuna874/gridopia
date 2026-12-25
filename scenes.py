@@ -266,6 +266,7 @@ class Scenes:
             self.f.run("update jobs set files='[]' where id=?", j['id'])
             self.f.drop({x['sha'] for x in old})
         self.stop(r, 'done', '')
+        self.f.offer(f"r{r['id']}")
 
     def stop(self, r, state, why):
         """Nothing more happens by itself, so say so."""
