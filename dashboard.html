@@ -130,6 +130,7 @@ nav .n{font-style:normal;font-size:12px;font-weight:600;line-height:18px;min-wid
 .vits{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px 20px}.vits span{color:var(--mute);font-size:13px}.vits b{display:block;color:var(--ink);font-size:15px}.vits .track{margin-top:4px}.rm>:nth-child(6){grid-column:1/-1}
 .rg{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) 190px}.rg b{overflow-wrap:anywhere}.rd{grid-template-columns:130px minmax(0,1fr) 90px}.rd .track{height:12px;margin:0}
 .send{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) auto;gap:10px 14px;align-items:end;padding-block:14px;border-bottom:1px solid var(--line)}.send label{color:var(--mute);font-size:13px}.rv2{grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) auto}.rv2 span{overflow-wrap:anywhere}@media(max-width:600px){.send,.rv2{grid-template-columns:minmax(0,1fr)}.send .btn,.rv2 .btn{justify-self:start}}
+#v-storage .lede{flex-wrap:wrap}#v-storage .lede>span:first-child{flex:1 1 260px;min-width:0}#v-storage .lede select{width:auto;max-width:100%;margin:0}
 .tick{display:flex;gap:10px;align-items:flex-start;color:var(--ink)}.tick input{width:18px;height:18px;min-height:0;flex:none;margin:2px 0 0;accent-color:var(--lamp)}
 input,textarea{display:block;width:100%;min-height:44px;margin-top:4px;font:inherit;font-size:16px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:7px;padding:10px}
 textarea,pre{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}textarea{resize:vertical}
@@ -224,7 +225,7 @@ const bytes=n=>{const u=['B','KB','MB','GB','TB'];let i=0;while(n>=1000&&i<4){n/
 const span=s=>{s=Math.max(0,Math.round(s));return s<60?`${s}s`:s<3600?`${Math.floor(s/60)}m ${s%60}s`:s<86400?`${Math.floor(s/3600)}h ${Math.floor(s%3600/60)}m`:`${Math.floor(s/86400)}d`};
 
 /* ---------- Server ---------- */
-let S={renders:[],saves:[],folder:null,bad:[],day:{},now:0,ms:[],qs:[],ps:[],speeds:[],jobs:[],asks:[],rev:[],revn:0,log:[],free:0,ver:0,last:null},loaded=false,lost=false;
+let S={renders:[],saves:[],folder:null,upkeep:{keep:0,last:0,n:0,trouble:''},bad:[],day:{},now:0,ms:[],qs:[],ps:[],speeds:[],jobs:[],asks:[],rev:[],revn:0,log:[],free:0,ver:0,last:null},loaded=false,lost=false;
 async function api(path,body){
  const r=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
  const d=await r.json().catch(()=>({error:'The server sent something unexpected'}));
@@ -364,7 +365,8 @@ function rows(host,items,cls,make){
  for(const[k]of host._r)if(!seen.has(k))host._r.delete(k);
  const k=[...seen].join('|');if(host._k!==k){host._k=k;host.replaceChildren(...order)}
 }
-for(const v of['machines','storage','activity','review'])$('v-'+v).innerHTML='<div class="lede"></div><div></div>'+(v==='storage'?'<h2></h2><div class="lede"></div><div></div><h2>Finished files</h2><div class="lede"></div><form id="s-f" class="send"></form><div></div>':v==='machines'?'<h2></h2><p class="mute"></p><div></div><h2></h2><p class="mute"></p><div></div>':'');
+for(const v of['machines','storage','activity','review'])$('v-'+v).innerHTML='<div class="lede"></div><div></div>'+(v==='storage'?'<h2></h2><div class="lede"></div><div></div><h2>Finished files</h2><div class="lede"></div><form id="s-f" class="send"></form><div></div><h2>Old results</h2><div class="lede"></div><h2>Backups</h2><div class="lede"></div>':v==='machines'?'<h2></h2><p class="mute"></p><div></div><h2></h2><p class="mute"></p><div></div>':'');
+$('v-storage').addEventListener('change',e=>{if(!('keep'in e.target.dataset))return;const n=+e.target.value;e.target.value=S.upkeep.keep;n&&(!S.upkeep.keep||n<S.upkeep.keep)?showKeep(n):act('keep',n)});
 $('s-f').onsubmit=async e=>{e.preventDefault();try{await api('/api/do',{do:'folder',id:$('s-m').value,folder:$('s-p').value.trim()});await pull();note($('s-m').value?'Folder saved':'Finished files stay on the server')}catch(x){note(x.message)}};
 $('v-approvals').innerHTML='<div class="lede"></div><div></div><h2>Phone alerts</h2><div></div><h2 hidden>Always allowed</h2><div></div>';
 let AI=null,aiAt=0;
@@ -402,6 +404,11 @@ const part=v=>$('v-'+v).children;
 // Where a finished file went. Its computer may be away for a while, so say what it is waiting for.
 const late=n=>{const m=M(n);return!m?'That computer was removed.':m.lost?`Waiting for ${esc(n)} to come back.`:m.old?`${esc(n)} needs an update first, on the Machines page.`:''};
 const sent=x=>x.state==='done'?`Saved on ${esc(x.machine)}: ${esc(x.place)}`:x.state==='failed'?`Not saved on ${esc(x.machine)}: ${esc(x.why)}`:late(x.machine)||`Being saved on ${esc(x.machine)}`;
+const DAYS={0:'Keep everything',7:'7 days',30:'30 days',90:'90 days',365:'a year'};
+const showKeep=async n=>{let o;try{o=await api('/api/old?days='+n)}catch(e){return note(e.message)}
+ const w=[o.jobs&&plural(o.jobs,'job'),o.renders&&plural(o.renders,'render')].filter(Boolean).join(' and ');
+ open(()=>{$('db').hidden=true;put($('dt'),`Delete results after ${DAYS[n]}?`);put($('ds'),`${w?`This deletes ${w} from the server right away, ${bytes(o.size)} in all, and`:'Nothing is that old yet. From now on this'} checks again a few times a day. It can’t be undone. Results still in Review, or not yet saved to your folder, stay. Copies you have saved elsewhere stay too.`);
+ put($('da'),`<button class="btn main" data-keepnow="${n}">${w?`Delete ${w}`:'Turn on'}</button><button class="btn" data-close>Cancel</button>`)},1)};
 const sendB=(w,x)=>S.folder&&x?.state!=='wait'&&x?.state!=='done'?`<button class="btn" data-do="send" data-id="${w}">Save to ${esc(S.folder.machine)}</button>`:'';
 const PAGE={
  machines(){const[l,b,h,t,g,h2,t2,d]=part('machines'),as=agents(),tot=S.ms.reduce((a,m)=>a+(S.day[m.id]||0),0);
@@ -412,7 +419,9 @@ const PAGE={
   rows(b,S.ms,'rs',m=>[`<b>${esc(m.id)}</b>`,`<span class="track" style="${low(m)?'--c:var(--lamp)':'--c:var(--ink)'}"><i style="width:${(m.disk[0]/m.disk[1]*100).toFixed(1)}%"></i></span>`,`<span class="sub">${bytes(m.disk[1]-m.disk[0])} of ${bytes(m.disk[1])} free${low(m)?', low':''}</span>`,m.scratch?`<button class="btn" data-do="clear" data-id="${esc(m.id)}" ${m.lost?'disabled':''}>Delete ${bytes(m.scratch)}</button>`:'<span class="sub">No leftovers</span>']);
   const[,,h,l2,b2]=part('storage'),all=S.ps.reduce((a,p)=>a+p.size,0);put(h,`Projects <small>${S.ps.length}</small>`);put(l2,S.ps.length?`${bytes(all)} of results kept on the server. Remove a project when you no longer need it.`:'No projects yet.');
   rows(b2,S.ps,'rs',p=>[`<b>${esc(p.id)}</b>`,`<span class="track" style="--c:var(--ink)"><i style="width:${all?(p.size/all*100).toFixed(1):0}%"></i></span>`,`<span class="sub">${bytes(p.size)}, ${plural(p.jobs,'job')}, last used ${new Date(p.used*1000).toLocaleDateString([],{day:'numeric',month:'short'})}</span>`,`<button class="btn" data-drop="${esc(p.id)}">Remove</button>`]);
-  const[,,,,,,l3,f,b3]=part('storage'),d=S.folder;
+  const[,,,,,,l3,f,b3,,lo,,lb]=part('storage'),d=S.folder,U=S.upkeep;
+  put(lo,`<span>${U.keep?`Jobs and renders are deleted from the server ${DAYS[U.keep]} after they end, once you have approved or dismissed them. Anything not yet saved to your folder stays.`:'They stay until you remove their project. Nothing is deleted by itself.'}</span><select data-keep aria-label="How long to keep results">${Object.entries(DAYS).map(([n,t])=>`<option value="${n}"${+n===U.keep?' selected':''}>${+n?`Delete after ${t}`:t}</option>`).join('')}</select>`);
+  put(lb,`<span>${U.trouble?`<span class="bad">The last backup failed: ${esc(U.trouble)}. It tries again every hour.</span> `:''}${U.last?`The queue, its history and your settings are backed up every day. Last: ${new Date(U.last*1000).toLocaleString([],{weekday:'short',hour:'numeric',minute:'2-digit'})}, ${plural(U.n,'day')} kept.${d?` A copy also goes to ${esc(d.machine)} every week.`:''}`:U.trouble?'':'The first backup is made in a few seconds.'} Results, passwords and AI keys are not in it.</span><span class="pick"><button class="btn" data-go="backup">Back up now</button>${U.last?'<a class="btn" style="display:inline-flex;align-items:center" href="/api/backup" download>Download</a>':''}</span>`);
   put(l3,!d?'They stay on the server. Pick a computer and a folder, and each finished render or job is also saved there.':`<span class="${d.state==='failed'?'bad':''}">${d.state==='failed'?`That folder doesn’t work on ${esc(d.machine)}: ${esc(d.why)}.`:d.state==='wait'?`Trying the folder. ${late(d.machine)}`:`Going to ${esc(d.place)} on ${esc(d.machine)}, in a folder for each project. Nothing there is ever replaced.`}</span>${d.state==='failed'?'<button class="btn" data-do="send" data-id="folder">Try again</button>':''}`);
   put(f,`<div><label for="s-m">Computer</label><select id="s-m"><option value="">Keep them on the server only</option>${S.ms.map(m=>`<option${d&&d.machine===m.id?' selected':''}>${esc(m.id)}</option>`).join('')}</select></div><div><label for="s-p">Folder</label><input id="s-p" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="300" value="${esc(d?.folder||'~/Gridopia')}"></div><button class="btn">Save</button>`);
   rows(b3,S.saves.map(x=>({...x,id:x.what})),'rv2',x=>[`<b>${esc(x.top)}</b><span class="sub">${esc(x.project)}</span>`,`<span class="${x.state==='failed'?'bad':'mute'}">${sent(x)}</span>`,x.state==='failed'?`<button class="btn" data-do="send" data-id="${esc(x.what)}">Try again</button>`:''])},
@@ -643,6 +652,7 @@ document.addEventListener('click',e=>{
  if(d.do){const j=['cancel','retry','approve','allow','always','refuse','unlock','explain','start-now'].includes(d.do)||d.do.startsWith('render-');act(d.do,j?+d.id:d.id);rulesAt=0;if(['render-ok','approve','forget','remove','allow','always','refuse','close-door'].includes(d.do))$('dlg').close();return}
  if(d.render)return showR(+d.render);if(b.id==='scene'||d.go==='scene')return showScene(d.id);if(d.go==='scene-go')return sendScene(b);if(d.go==='new')return addJob(b);if(d.go==='try')return setAi({try:d.id});if(d.go==='ai-key')return showKey(d.id);if(d.go==='ai-extra')return showExtra();if(d.go==='key-save')return sendKey(b,{key:d.id,value:$('k-v').value.trim()},'Key saved. Set a monthly limit, then pick a model');if(d.go==='key-gone')return sendKey(b,{key:d.id,value:''},'Key removed');if(d.go==='extra-save')return sendKey(b,{extra:$('k-v').value.trim()},'Model added');if(d.go==='door')return showDoor(d.id);if(d.go==='key')return makeKey(b,d.id);if(d.go==='alerts')return alertsOn(b);if(d.go==='ai-on')return setAi({resume:true});if(d.go==='ai-off')return setAi({pause:true});if(d.go==='add'||b.id==='add')return showAdd(d.id);if(d.go==='join'||b.id==='join')return showJoin();
  if(d.copy)return void(navigator.clipboard?.writeText(d.copy).then(()=>b.textContent='Copied',()=>note('Select the text to copy it'))??note('Select the text to copy it'));
+ if(d.keepnow){act('keep',+d.keepnow);return $('dlg').close()}if(d.go==='backup'){b.disabled=true;return api('/api/backup',{}).then(()=>{note('Backed up');pull()},e=>note(e.message)).then(()=>{b.disabled=false})}
  if(d.drop)return showDrop(d.drop);if(d.job)return showJ(+d.job);if(d.q)return showQ(d.q);if(d.m)return showM(d.m);
  if(d.f)filter=d.f;else if(d.s)sort=d.s;else if(b.id==='dx')return $('dlg').close();
  else if(b.id==='theme'){root.dataset.theme=dark()?'light':'dark';try{localStorage.theme=root.dataset.theme}catch{}}else return;

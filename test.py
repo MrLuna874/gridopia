@@ -1372,6 +1372,131 @@ def saving(r):
     r.ok('removing a project ends its deliveries', not d.about_save(f'r{q}'))
 
 
+def keeping(r):
+    """Backups, putting one back, and deleting old results."""
+    data, state = r.dir / 'data', lambda: r.req('GET', '/api/state')[1]
+    backups = lambda: sorted((data / 'backups').iterdir())
+    r.ok('a new server backs up by itself', r.until(lambda: len(backups()) == 1, 12) and state()['upkeep']['n'] == 1)
+    r.ok('a second server cannot use the same folder', 'already using' in subprocess.run([sys.executable, 'server.py', '--port', '1', '--data', str(data)], cwd=HERE, capture_output=True, text=True, timeout=20).stderr)
+    r.agent('m')
+    r.ready('m')
+    one = r.add('echo one > out/a.txt')
+    r.is_(one, 'done')
+    r.do('pause', 't')
+    late = r.add('echo late > out/b.txt')
+    r.do('pause', 't')
+    r.is_(late, 'done')
+    r.do('pause', 't')
+    wait = r.add('echo wait > out/c.txt')
+    r.do('pause', 't')   # goes on, but the backup is taken with a job that will not have finished
+    long = r.add('sleep 3; echo long > out/d.txt')
+    r.until(lambda: r.job(long)['state'] == 'run', 10)
+    r.ok('it can be asked for', r.req('POST', '/api/backup', {})[0] == 200 and len(backups()) == 1)
+    raw = urllib.request.urlopen(urllib.request.Request(r.url + '/api/backup', headers={'Authorization': 'Bearer ' + r.pw})).read()
+    z = zipfile.ZipFile(io.BytesIO(raw))
+    r.ok('it holds the queue and no passwords', z.namelist() == ['gridopia.db'] and r.pw.encode() not in z.read('gridopia.db') and r.key.encode() not in z.read('gridopia.db') and oct(backups()[0].stat().st_mode)[-3:] == '600')
+    r.ok('and only its owner can fetch it', r.req('GET', '/api/backup', tok=r.key)[0] in (401, 403))
+    r.is_(long, 'done')
+    after = r.add('echo after > out/e.txt')
+    r.is_(after, 'done')
+    put = lambda f: subprocess.run([sys.executable, 'server.py', '--data', str(data), '--restore', str(f)], cwd=HERE, capture_output=True, text=True, timeout=20)
+    r.ok('restoring needs the server stopped', put(backups()[0].name).stderr.strip() == 'Stop the server first')
+    r.server.terminate()
+    r.server.wait()
+    was = (data / 'gridopia.db').read_bytes()
+    (r.dir / 'bad.zip').write_bytes(raw[:len(raw) // 2])
+    with zipfile.ZipFile(r.dir / 'odd.zip', 'w') as o:
+        o.writestr('gridopia.db', b'SQLite format 3\0' + b'x' * 9000)
+    r.ok('a damaged backup changes nothing', put(r.dir / 'bad.zip').returncode and put(r.dir / 'odd.zip').returncode and put('nothing.zip').returncode and (data / 'gridopia.db').read_bytes() == was and not list(data.glob('replaced*')) and not list(data.glob('restore-*')))
+    shutil.rmtree(data / 'store' / str(one))
+    out = put(backups()[0].name)
+    r.ok('a backup can be put back', out.returncode == 0 and 'Paused' in out.stdout and '1 result file' in out.stdout and len(list(data.glob('replaced*/gridopia.db'))) == 1 and not list(data.glob('restore-*')), out.stdout + out.stderr)
+    r.serve()
+    r.ready('m')
+    time.sleep(2)
+    r.ok('work from then waits for you', r.job(long)['state'] == 'wait' and [q['paused'] for q in state()['qs']] == [True] and r.job(late)['state'] == 'done')
+    r.ok('and results that are gone are not listed', r.job(one)['outputs'] == [] and r.job(late)['outputs'])
+    r.ok('new jobs never take an old number', r.add('true') > after)
+    r.do('pause', 't')
+    r.ok('and it carries on', r.is_(long, 'done'))
+
+    d = Gridopia(r.dir / 'other')
+    u, old, new = d.upkeep, time.time() - 40 * 86400, time.time() - 5 * 86400
+    folder = lambda i: d.data / 'store' / str(i)
+
+    def job(state='done', reviewed=1, at=old, files=(), **k):
+        i = d.run('insert into jobs(project,cmd,need,slots,files,state,created,finished,reviewed) values(?,?,?,1,?,?,?,?,?)', 'p', 'x', 'any', json.dumps([{'name': 'f', 'sha': x} for x in files]), state, at or old, at, reviewed).lastrowid
+        for c, v in {'started': old, **k}.items():
+            d.run(f'update jobs set {c}=? where id=?', v, i)
+        folder(i).mkdir()
+        (folder(i) / 'f').write_text('x' * 10)
+        d.run("insert into outputs values(?,'f',10,'x')", i)
+        return i
+
+    def drawn(state='done', reviewed=1, at=old, piece='done'):
+        q = d.run("insert into renders(project,label,name,sha,lo,hi,video,state,created,finished,reviewed) values('p','','s.blend','x',1,1,1,?,?,?,?)", state, at or old, at, reviewed).lastrowid
+        return q, job(piece, 0, at, scene=q, part='piece')
+    mine, shared = d.keep(b'only the old job uses this'), d.keep(b'a newer job uses this too')
+    d.run('insert into uploads values(?,?)', 'p', mine)
+    go = [job(files=[mine, shared]), job('failed'), job('cancelled', 0)]
+    stay = [job(files=[shared], at=new), job(reviewed=0), job('failed', 0), job('wait', at=None), job('run', at=None), job('ask', at=None), job(at=None)]
+    (gone, piece), kept = drawn(), [drawn(at=new), drawn(reviewed=0), drawn('stuck'), drawn('ask'), drawn(piece='run'), drawn('draw', at=None)]
+    d.run("insert into projects(id,pos) values('p',1)")
+    here = lambda: {j['id'] for j in d.all('select id from jobs')}
+    everything = here()
+    u.tick()
+    r.ok('nothing is deleted unless you ask', here() == everything and u.state()['keep'] == 0 and u.state()['n'] == 1)
+    r.ok('it says first what would go', u.preview(30) == {'jobs': 3, 'renders': 1, 'size': 40} and u.preview(90) == {'jobs': 0, 'renders': 0, 'size': 0} and u.preview(3) is None and here() == everything, u.preview(30))
+    r.raises(server.Bad, lambda: d.act({'do': 'keep', 'id': 3}))
+    d.set_folder('', '')
+    d.poll({'name': 'a', 'uid': 'a', 'takes': ['CPU'], 'slots': 1, 'disk': [0, 1 << 40], 'saving': []})
+    d.set_folder('a', '~/x')
+    hold = [job(), job()]
+    for i, s in zip(hold, ('wait', 'failed')):
+        d.queue_save(f'j{i}', 'p', 'f', [], 'a', '~/x')
+        d.run('update saves set state=? where what=?', s, f'j{i}')
+    d.act({'do': 'keep', 'id': 30})
+    want = set(stay) | set(hold) | {p for _, p in kept}
+    r.ok('only old results you are done with go', here() == want, (here() - want, want - here()))
+    r.ok('with their files, and no others', {int(p.name) for p in (d.data / 'store').iterdir()} == want and not (d.data / 'inputs' / mine).exists() and (d.data / 'inputs' / shared).exists())
+    r.ok('and whole renders at a time', {q['id'] for q in d.all('select id from renders')} == {q for q, _ in kept} and not d.one("select 1 from uploads where sha=?", mine))
+    i = job()
+    u.cleaned, u.trouble = 0, 'x'
+    u.last = u.tried = time.time()
+    u.tick()
+    r.ok('nothing is deleted while backups are failing', i in here())
+    u.cleaned, u.trouble = 0, ''
+    u.tick()
+    r.ok('it goes on by itself', i not in here())
+
+    for n in range(20):
+        (u.dir / f'gridopia-2020-01-{n + 1:02}.zip').write_text('x')
+    (u.dir / 'my own copy.zip').write_text('x')
+    u.last = 0
+    u.tried = 0
+    u.tick()
+    left = sorted(p.name for p in u.dir.iterdir())
+    r.ok('two weeks are kept, and files of your own', len(left) == 15 and 'my own copy.zip' in left and left[0].endswith('01-08.zip'), left)
+    s = d.one("select * from saves where what='backup'")
+    at = lambda: d.one("select at from saves where what='backup'")['at']
+    r.ok('a copy goes to your folder', s and s['machine'] == 'a' and json.loads(s['files'])[0]['sha'] == d.print_of(u.have[0]))
+    d.run("update saves set state='done' where what='backup'")
+    was = at()
+    u.backup()
+    r.ok('once a week', at() == was)
+    d.run("update saves set at=at-7*86400 where what='backup'")
+    u.backup()
+    r.ok('and the next week again', at() > was)
+    good, said = u.have[0].read_bytes(), []
+    d.alert = lambda *a: said.append(a)
+    real, server.upkeep.sound = server.upkeep.sound, lambda p: False
+    try:
+        a, b = u.backup(), u.backup()
+    finally:
+        server.upkeep.sound = real
+    r.ok('a damaged queue never replaces a good backup', not a and not b and u.have[0].read_bytes() == good and 'damaged' in u.trouble and len(said) == 1 and not list((d.data / 'tmp').iterdir()), (u.trouble, said))
+
+
 def group(n, f):
     with tempfile.TemporaryDirectory() as tmp:
         r = Rig(8430 + n, tmp)
@@ -1386,7 +1511,7 @@ def group(n, f):
 
 if __name__ == '__main__':
     with ThreadPoolExecutor() as pool:   # separate servers, so the groups can run side by side
-        want = [(n, f) for n, f in enumerate((jobs, restarts, lost, uploads, labels, removal, placing, safety, lock, phone, team, door, paid, local, watching, renders, pieces, resting, joining, saving)) if f.__name__ in sys.argv[1:] or not sys.argv[1:]]
+        want = [(n, f) for n, f in enumerate((jobs, restarts, lost, uploads, labels, removal, placing, safety, lock, phone, team, door, paid, local, watching, renders, pieces, resting, joining, saving, keeping)) if f.__name__ in sys.argv[1:] or not sys.argv[1:]]
         done = list(pool.map(group, *zip(*want)))
     print('\n'.join(l for r in done for l in r.out))
     bad = sum(r.bad for r in done)

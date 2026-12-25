@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
-import ai, alerts, rules, scenes
+import ai, alerts, rules, scenes, upkeep
 
 HERE = Path(__file__).resolve().parent
 OFFLINE = 15      # seconds without a report before a machine shows as offline
@@ -110,6 +110,7 @@ class Gridopia:
         self.alerts = alerts.Alerts(self.data, self.device_gone)
         self.team = ai.Team(self)
         self.scenes = scenes.Scenes(self)
+        self.upkeep = upkeep.Upkeep(self)
         self.db.execute('create index if not exists jobs_scene on jobs(scene)')
         # Machines get a fresh grace period when the server restarts, so running jobs carry on.
         self.db.execute("update machines set seen=? where id in(select machine from jobs where state in('run','pub'))", (time.time(),))
@@ -137,6 +138,15 @@ class Gridopia:
             tmp.write_bytes(data)
             os.replace(tmp, self.data / 'inputs' / sha)
         return sha
+
+    @staticmethod
+    def print_of(path):
+        """A file's fingerprint."""
+        h = hashlib.sha256()
+        with open(path, 'rb') as f:
+            while c := f.read(1 << 20):
+                h.update(c)
+        return h.hexdigest()
 
     def drop(self, shas):
         """Delete these files, except the ones a job or a render still uses."""
@@ -461,6 +471,10 @@ class Gridopia:
                 self.scenes.tick()
                 self.dispatch()
                 self.wrap_up()
+            try:
+                self.upkeep.tick()   # takes the lock only when it needs it, so nothing waits for a backup
+            except Exception as e:   # the queue matters more than its upkeep
+                print(f'upkeep: {e!r}', file=sys.stderr, flush=True)
 
     # ---- called by machines
     def poll(self, b):
@@ -765,12 +779,20 @@ class Gridopia:
         elif do == 'folder':
             self.set_folder(i, b.get('folder'))
         elif do == 'send':
-            need(re.fullmatch(r'[jr]\d{1,12}', str(i)) or i == 'folder' and self.folder(), 'Bad request')
+            need(re.fullmatch(r'[jr]\d{1,12}', str(i)) or i in ('folder', 'backup') and self.folder(), 'Bad request')
             if i == 'folder':
                 to = self.folder()
                 self.queue_save('folder', '', '', [], to['machine'], to['folder'])
+            elif i == 'backup':
+                self.upkeep.share(now=True)
             else:
                 self.send(i)
+        elif do == 'keep':
+            need(isinstance(i, int) and i in upkeep.CHOICES, 'Bad request')
+            self.run("insert or replace into settings values('keep',?)", json.dumps(i))
+            self.say(f'Old results are deleted after {i} days' if i else 'Old results are kept until you remove them')
+            if i:
+                self.upkeep.clean(i)
         elif do == 'clear':
             self.machine(i)
             self.run('update machines set clear=1 where id=?', i)
@@ -868,7 +890,7 @@ class Gridopia:
         day = {r['machine']: r['n'] for r in self.all("select machine,count(*) n from jobs where state='done' and finished>? and machine is not null group by machine", now - 86400)}
         bad = [f"{n} dropped out while it was working" for n in self.dropped] + [f"{a['title'] or a['folder'] or a['kind']} stopped on {m['id']}: {a['why']}" for m in ms for a in m['agents'] if a['state'] == 'error']
         bad += [f"{m['id']} is almost out of disk space" for m in ms if not m['lost'] and m['disk'][1] - m['disk'][0] < LITTLE]
-        return {'now': now, 'folder': {**to, **(self.about_save('folder') or {})} if to else None, 'saves': saves, 'day': day, 'bad': bad, 'ms': ms, 'qs': qs, 'ps': ps, 'speeds': speeds, 'asks': asks, 'renders': renders, 'jobs': jobs, 'rev': rev, 'revn': n, 'log': self.all('select at,t from log order by id desc limit 120'),
+        return {'now': now, 'folder': {**to, **(self.about_save('folder') or {})} if to else None, 'saves': saves, 'upkeep': self.upkeep.state(), 'day': day, 'bad': bad, 'ms': ms, 'qs': qs, 'ps': ps, 'speeds': speeds, 'asks': asks, 'renders': renders, 'jobs': jobs, 'rev': rev, 'revn': n, 'log': self.all('select at,t from log order by id desc limit 120'),
                 'free': shutil.disk_usage(self.data).free, 'ver': self.one('select count(*) n from outputs')['n'], 'last': self.last_start}
 
 
@@ -1095,7 +1117,7 @@ class Handler(BaseHTTPRequestHandler):
                     need(s, 'That delivery moved on', 409)
                     n, files = int(q['n']), json.loads(s['files'])
                 need(0 <= n < len(files), 'Bad request')
-                p = F.data / 'store' / str(files[n]['job']) / files[n]['path']
+                p = F.upkeep.dir / files[n]['path'] if q.get('what') == 'backup' else F.data / 'store' / str(files[n]['job']) / files[n]['path']
                 need(p.exists(), 'The file was removed from the server', 404)
                 return self.send_file(p, 'application/octet-stream')
             if route == 'GET /api/machine/input':
@@ -1201,6 +1223,19 @@ class Handler(BaseHTTPRequestHandler):
             with F.lock:
                 need(F.one("select count(*) n from requests where state='thinking'")['n'] < 5, 'It is still working on your last requests', 429)
                 return self.reply({'id': F.team.request(text.strip(), [{'name': f['name'], 'sha': f['sha']} for f in files], tz)})
+        if route == 'GET /api/old':
+            with F.lock:
+                r = F.upkeep.preview(int(q.get('days', 0)))
+            need(r is not None, 'Bad request')
+            return self.reply(r)
+        if route == 'POST /api/backup':
+            self.body()
+            need(F.upkeep.backup(), f'The backup failed: {F.upkeep.trouble}', 500)
+            return self.reply({})
+        if route == 'GET /api/backup':
+            need(F.upkeep.have, 'There is no backup yet', 404)
+            p = F.upkeep.have[0]
+            return self.send_file(p, 'application/zip', [('Content-Disposition', f'attachment; filename="{p.name}"')])
         if route == 'GET /api/rules':
             with F.lock:
                 return self.reply({'allowed': F.all('select id,project,cmd,at from allowed order by at desc'), 'ready': F.alerts.ready, 'key': F.alerts.public if F.alerts.ready else '', 'trouble': F.alerts.last,
@@ -1283,7 +1318,17 @@ def main():
     a.add_argument('--https', default='', help='the secure address other devices use, if you set one up with "tailscale serve". Phone alerts need it')
     a.add_argument('--port', type=int, default=8420)
     a.add_argument('--data', default=str(HERE / 'data'), help='where the queue and finished files are kept')
+    a.add_argument('--restore', metavar='BACKUP', help='put a backup from data/backups in place of the queue, then stop')
     a = a.parse_args()
+    if a.restore:
+        try:
+            return print(upkeep.restore(a.data, a.restore))
+        except ValueError as e:
+            sys.exit(str(e))
+    Path(a.data).mkdir(parents=True, exist_ok=True)
+    held = upkeep.hold(a.data)   # keeps the folder ours while this runs
+    if not held:
+        sys.exit(f'Another Gridopia server is already using {a.data}')
     gridopia = Gridopia(a.data)
     Handler.gridopia = gridopia
     hosts = ['127.0.0.1'] + ([tailscale_ip()] if a.tailscale else [])

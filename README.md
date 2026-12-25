@@ -166,6 +166,28 @@ The AI working in one of your projects, such as Claude Code, can send its own jo
 
 A key only opens its own project. It can't approve anything, or see your own jobs or other projects. Its new commands run locked in, and risky ones wait for your yes.
 
+## Backups and old results
+
+The server backs up its queue, history and settings once a day, checks the copy, and keeps the last 14 days in `data/backups`. You can see the last one, make one now, or download it under **Storage**. If you save finished files to a folder, a copy also goes there once a week, because a backup on the same disk is lost if that disk dies.
+
+A backup leaves out the results themselves, the dashboard password, the machine key and your AI keys.
+
+To put a backup back, stop the server, run this next to `server.py` as the account the server runs as, then start the server again:
+
+```bash
+python3 server.py --restore gridopia-2026-12-25.zip
+```
+
+The queue it replaces is set aside in `data`, not deleted. Projects that had unfinished jobs come back paused, because that work may have been done since. Resume them on the first page.
+
+**Old results** stay until you remove their project. To have them deleted by themselves, pick a time under **Storage**, from 7 days to a year. It first shows how much that deletes right away. It never deletes:
+
+- unfinished work
+- anything still in Review, so approve or dismiss what you are done with
+- anything that still has to be saved to your folder
+
+Deleted results can't be brought back, because backups don't hold them.
+
 ## Phone alerts
 
 You get an alert when a job needs your yes, when jobs start failing, when a longer project finishes, when a machine drops out in the middle of a job, when an AI session stops with an error, and when a disk is nearly full.
@@ -197,13 +219,14 @@ Nobody has audited this code. If you find a security problem, please report it p
 | `server.py` | Keeps the queue, hands out jobs, stores results, serves the dashboard |
 | `agent.py` | The reporter that runs on each machine |
 | `dashboard.html` | The dashboard |
+| `upkeep.py` | Daily backups, putting one back, and deleting old results if you ask for it |
 | `scenes.py`, `in_blender.py` | Render a scene. The second one runs inside Blender |
 | `submit.py` | Adds a job from the command line |
 | `gridopia.py` | Lets a project's AI send jobs |
 | `ai.py`, `rules.py`, `alerts.py` | The AI team, the rules for asking first, and phone alerts |
 | `test.py` | Checks everything with throwaway machines, in about a minute (Mac or Linux) |
 
-Results stay in `data/store/` until you remove their project under **Storage**.
+Results stay in `data/store/` until you remove their project under **Storage**, or choose there to have old ones deleted.
 
 ## Credit
 
