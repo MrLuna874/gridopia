@@ -176,6 +176,12 @@ The AI working in one of your projects, such as Claude Code, can send its own jo
 
 A key only opens its own project. It can't approve anything, or see your own jobs or other projects. Its new commands run locked in, and risky ones wait for your yes.
 
+**Blender on Windows:** Windows has no lock, so a scene the project hasn't used before waits for your yes there. To skip that for one project, click it, then **Its AI > Stop asking about renders**. This is off until you turn it on.
+
+- It covers only a job that sends one `.blend` file and draws it. Scripts, other files and other commands still ask.
+- Scripts inside the scene stay off, and any other places it would save to are removed before it renders.
+- A harmful scene could still use a flaw in Blender to reach your files. Leave this off for a project that uses scenes from people you don't trust.
+
 ## Hours
 
 The **Hours** page shows how long each machine and project was busy over the last 24 hours, 7 days, 30 days, or since the start.

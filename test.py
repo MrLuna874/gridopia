@@ -402,6 +402,17 @@ def safety(r):
     r.add('blender -b s.blend -f 1', files=json.loads(json.dumps(r.job(i)['files'])))
     r.ok('a scene you used before does not', look(send(b, ('s.blend', 'scene one'), need='HIP')) == ('run', 'render', 'windows'))
     r.ok('a render that runs a script is no plain render', all(rules.blender_render(c, ['s.blend']) is None for c in (b + ' -P x.py', b + '; ls', b.replace('out/', '/x/'), b.replace('out/', 'out/../'), b.replace('s.blend', 't.blend'), b + ' --python-expr 1', b.replace('-o', '-y -o'), 'blender -b s.blend -o out/$(ls) -f 1', b + ' -- --python x')))
+    # A project whose renders you trust
+    n = lambda k, *f, cmd=b, **w: send(cmd, *(f or (('s.blend', f'new {k}'),)), pin='windows', **w)
+    r.do('trust', 't')
+    k = n(1)
+    r.ok('a trusted project renders new scenes on Windows without asking', look(k) == ('run', 'render', 'windows') and r.job(k)['cmd'].startswith('blender -Y -b s.blend --python-exit-code 1 --python-expr "import bpy; ') and r.job(k)['cmd'].endswith(b[len('blender -b s.blend'):]))
+    r.ok('but nothing else', all(r.job(x)['state'] == 'ask' for x in (n(2, project='u'), n(3, ('s.blend', 'new 3'), ('blender.exe', 'x')), n(4, ('s.py', 'x'), cmd=b.replace('s.blend', 's.py')), n(5, cmd=b + ' -P x.py'), n(6, cmd='echo hi'))))
+    r.do('distrust', 't')
+    r.ok('and it can be taken back', r.job(n(7))['state'] == 'ask')
+    r.do('trust', 'u')
+    r.do('remove', 'u')
+    r.ok('removing a project forgets it', [*sqlite3.connect(r.dir / 'data/gridopia.db').execute('select id from projects where trust=1')] == [])
     r.ok('the machine key cannot say yes', r.req('POST', '/api/do', {'do': 'allow', 'id': i}, tok=r.key)[0] == 401)
     r.ok('files can be read before you decide', urllib.request.urlopen(urllib.request.Request(r.url + '/api/input?sha=' + r.job(i)['files'][0]['sha'], headers={'Authorization': 'Bearer ' + r.pw})).read() == b'scene one')
 
@@ -667,7 +678,7 @@ def door(r):
     mine = r.add('echo secret', project='story')
     r.ok('it opens nothing else', all(as_('story', m, p, b)[0] == 401 for m, p, b in (
         ('GET', '/api/state', None), ('GET', '/api/key', None), ('GET', f'/api/job?id={mine}', None), ('GET', '/api/rules', None), ('GET', '/api/ai', None), ('POST', '/api/ask', {'text': 'x'}),
-        ('POST', '/api/door', {'project': 'other'}), ('POST', '/api/do', {'do': 'remove', 'id': 'other'}), ('POST', '/api/jobs', {'project': 'story', 'cmd': 'id', 'need': 'any'}), ('POST', '/api/machine/poll', {}))))
+        ('POST', '/api/door', {'project': 'other'}), ('POST', '/api/do', {'do': 'remove', 'id': 'other'}), ('POST', '/api/do', {'do': 'trust', 'id': 'story'}), ('POST', '/api/jobs', {'project': 'story', 'cmd': 'id', 'need': 'any'}), ('POST', '/api/machine/poll', {}))))
     r.ok('and nothing opens with a wrong key or the machine key', all(r.req('GET', '/api/project', tok=t)[0] == 401 for t in ('dp_x', r.key, 'x', r.pw)))
     r.ok('keys are not kept in the clear', all(k.encode() not in f.read_bytes() for k in keys.values() for f in (r.dir / 'data').glob('gridopia.db*')))
     r.ok('it cannot see your own jobs, even in its project', as_('story', 'GET', f'/api/project/job?id={mine}')[0] == 404 and as_('story', 'POST', '/api/project/do', {'do': 'cancel', 'id': mine})[0] == 404 and 'secret' not in json.dumps(as_('story', 'GET', '/api/project')[1]['jobs']))
@@ -703,7 +714,7 @@ def door(r):
     code, said = run('send', 'pip install x')
     k = num(said)
     r.ok('risky ones wait for your yes, and it is told', "needs the owner's yes, because it installs software" in said and run('wait', k, '--most', 5)[0] == 2)
-    r.ok('it cannot give that yes', as_('story', 'POST', '/api/project/do', {'do': 'allow', 'id': k})[0] == 400 and r.job(k)['state'] == 'ask')
+    r.ok('it cannot give that yes', as_('story', 'POST', '/api/project/do', {'do': 'allow', 'id': k})[0] == 400 and as_('story', 'POST', '/api/project/do', {'do': 'trust', 'id': k})[0] == 400 and r.job(k)['state'] == 'ask')
     r.ok('it can cancel its own', run('cancel', k)[0] == 0 and r.job(k)['state'] == 'cancelled')
     r.ok('bad requests are refused', [as_('story', 'POST', '/api/project/jobs', b)[0] for b in ({}, {'cmd': 'x', 'label': '../x'}, {'cmd': 'x', 'files': [{'name': '../x', 'sha': sha}]}, {'cmd': 'x', 'avoid': 'able'}, {'cmd': 'x', 'avoid': ['nobody']}, {'cmd': 'x', 'pin': 'nobody'})] == [400, 400, 400, 400, 404, 404])
 

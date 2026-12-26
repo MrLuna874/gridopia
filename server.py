@@ -51,7 +51,7 @@ create table if not exists saves(what text primary key, project text, top text, 
 create table if not exists checked(id text primary key, at real);
 create index if not exists jobs_state on jobs(state, reviewed);
 '''
-ADDED = (('machines', 'facts', "text default '{}'"), ('jobs', 'units', 'int default 0'), ('jobs', 'pick', "text default ''"),
+ADDED = (('projects', 'trust', 'int default 0'), ('machines', 'facts', "text default '{}'"), ('jobs', 'units', 'int default 0'), ('jobs', 'pick', "text default ''"),
          ('jobs', 'source', "text default 'you'"), ('jobs', 'lock', "text default ''"), ('jobs', 'ask', "text default ''"), ('jobs', 'known', 'int default 0'),
          ('jobs', 'req', 'int default 0'), ('jobs', 'avoid', "text default '[]'"), ('jobs', 'prefer', "text default ''"), ('jobs', 'start', 'real default 0'), ('jobs', 'fixes', 'int default 0'), ('jobs', 'note', "text default ''"),
          ('calls', 'via', "text default ''"), ('calls', 'cost', 'real default 0'),
@@ -303,6 +303,8 @@ class Gridopia:
             trusted = {f['sha'] for j in self.all("select files from jobs where lock='' and state!='ask'") for f in json.loads(j['files'])}
             known = int(all(f['sha'] in trusted for f in files))
             why = [] if known else self.unlockable(safe_cmd, kind, pin, avoid)
+            if not known and (self.one('select trust from projects where id=?', project) or {}).get('trust') and (lone := rules.lone_render(cmd, [f['name'] for f in files])):
+                return lone, 'render', 1, []
             return safe_cmd, 'render', known, why
         scripts = []
         for f in files:
@@ -748,6 +750,9 @@ class Gridopia:
                 shutil.rmtree(self.data / 'store' / str(j['id']), ignore_errors=True)
             self.drop(shas | {f['sha'] for j in js for f in json.loads(j['files'])})
             self.say(f"{i} removed, with {plural(len(js), 'job')} and their files")
+        elif do in ('trust', 'distrust'):
+            need(self.run('update projects set trust=? where id=?', int(do == 'trust'), i).rowcount, 'No such project', 404)
+            self.say(f"{i}: its plain Blender renders {'no longer ask before running on Windows' if do == 'trust' else 'ask again before running on Windows'}")
         elif do == 'close-door':
             need(self.run('delete from doors where project=?', i).rowcount, 'That project has no key', 404)
             self.say(f'{i}: its AI can no longer send jobs')
@@ -877,7 +882,7 @@ class Gridopia:
         jobs = self.all("select id,project q,label,need,slots,pin,machine m,state,p,sent,size,why,started,lock,start,held,scene,part,lo,units from jobs where state in('wait','run','pub') order by id limit 2000")
         live = {j['q'] for j in jobs}
         doors = {d['project']: {'made': d['made'], 'used': d['used']} for d in self.all('select * from doors')}
-        qs = [{'id': p['id'], 'paused': bool(p['paused']), 'pos': p['pos'], 'door': doors.get(p['id'])} for p in self.all('select * from projects order by pos')
+        qs = [{'id': p['id'], 'paused': bool(p['paused']), 'trust': bool(p['trust']), 'pos': p['pos'], 'door': doors.get(p['id'])} for p in self.all('select * from projects order by pos')
               if p['id'] in live or p['paused'] or p['id'] in doors or now - (p['used'] or 0) < 86400]
         rev = self.all("select id,project q,label,machine m,state,why,frames,size,finished from jobs where state in('done','failed') and reviewed=0 order by finished desc limit 300")
         n = self.one("select count(*) n from jobs where state in('done','failed') and reviewed=0")['n']

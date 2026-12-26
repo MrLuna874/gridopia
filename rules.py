@@ -39,6 +39,23 @@ def blender_render(cmd, names):
     return f"blender -Y -b {m['file']}{m['rest']}"
 
 
+# A scene can name other files to write, or carry a line-drawing script, even with its scripts turned off. This takes both out of
+# the copy in memory before anything is drawn. If it can't, Blender stops.
+_CLEAN = ("import bpy; T=[*bpy.data.node_groups, *[t for t in [getattr(s, 'node_tree', None) for s in bpy.data.scenes] if t]]; "
+          "[t.nodes.remove(n) for t in T for n in list(t.nodes) if n.bl_idname == 'CompositorNodeOutputFile']; "
+          "[setattr(v, 'use_freestyle', False) for s in bpy.data.scenes for v in s.view_layers if v.freestyle_settings.mode == 'SCRIPT']")
+
+
+def lone_render(cmd, names):
+    """For a project whose renders you trust: the command for a machine that can't lock it in, if all it does is draw one attached scene.
+    Nothing else may come along, because Windows would run a program called blender.exe from the job's own folder. Otherwise None."""
+    safe = blender_render(cmd, names)
+    if not safe or len(names) != 1 or not names[0].lower().endswith('.blend'):
+        return None
+    m = _BLENDER.fullmatch(' '.join(cmd.split()))
+    return f'blender -Y -b {m["file"]} --python-exit-code 1 --python-expr "{_CLEAN}"{m["rest"]}'
+
+
 def same(project, cmd, files):
     """One exact command with exactly these files, in one project."""
     return hashlib.sha256(json.dumps([project, cmd, sorted((f['name'], f['sha']) for f in files)]).encode()).hexdigest()
